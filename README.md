@@ -66,6 +66,8 @@ Người upload/sửa BOM và người tạo lệnh **không được tự duy�
 2. Mỗi lần upload tạo **phiên bản** `MãSP-PBnn` ở trạng thái **Chờ duyệt**. Khi duyệt, bản đó thành **hiện hành**, bản đã duyệt trước chuyển "Đã thay thế".
 3. **Sửa**: chỉ sửa phiên bản mới nhất. Nếu phiên bản đã nằm trong lệnh sản xuất (đã tạo hoặc đang chờ duyệt) → hệ thống **tự sao chép thành phiên bản cao hơn** rồi sửa trên bản mới;
    nếu chưa dùng → sửa tại chỗ. Cả hai trường hợp đều quay về **Chờ duyệt**.
+   Quy trình công đoạn trên màn hình sửa là **11 cột CD1–CD11** (giống `Phieu_San_Xuat`), mỗi ô chọn từ danh mục công đoạn, ô không dùng để trống.
+   Công đoạn lặp (cắt ván, dán biên 2 lần…) chọn lại cùng tên: màn hình tự hiện `CẮT VÁN 2`, nhưng khi lưu vẫn ghi tên gốc (`CẮT VÁN > … > CẮT VÁN`) – số chỉ được gắn khi tạo phiếu.
 
 ### Lệnh sản xuất từ BOM
 
@@ -86,6 +88,19 @@ Mở 1 lệnh ở tab *Tình trạng lệnh sản xuất*: hiện **Sản phẩm
 Bấm vào 1 sản phẩm để xem từng chi tiết đủ cho bao nhiêu bộ.
 - Sản phẩm của 1 dòng chi tiết = phần trước `" - "` trong Nhãn; số bộ lấy từ `LSX_BOM` (nếu chưa liên kết thì = Tổng SL ÷ SL/bộ).
 - **Bộ đồng bộ** = min trên các chi tiết của sản phẩm: ⌊ số đã xong ở **công đoạn cuối** của phiếu ÷ SL/bộ ⌋.
+
+### In phiếu sản xuất (máy tính)
+
+Tab *Tình trạng lệnh sản xuất* → mở lệnh → nút **🖨** ở từng phiếu, **🖨 In tất cả phiếu** của lệnh, hoặc **🖨 In phiếu** trong cửa sổ chi tiết phiếu.
+Bố cục theo mẫu phiếu Excel cũ, mỗi phiếu 1 trang A4 ngang:
+- Đầu phiếu: PHIẾU SẢN XUẤT · Ngày nhận phiếu / tên chi tiết · Mã phiếu.
+- Bảng: # · Dài · D SAI · Rộng · D SAI · HOÀN THÀNH · SL · Vật liệu · Thớ gỗ · Nhãn · Cái/Bộ · SL PO.
+  D SAI và HOÀN THÀNH để trống để ghi tay; Thớ gỗ mặc định 1; SL PO = SL ÷ Cái/Bộ.
+- **QUY TRÌNH SẢN XUẤT**: 12 công đoạn chuẩn kèm thứ tự (công đoạn lặp in "1 . 4") và ghi chú công đoạn lấy từ BOM (nếu lệnh đã liên kết BOM).
+- **Mã QR** chứa mã phiếu. Thư viện QR (qrcode-generator 1.4.4, MIT) được nạp từ jsDelivr, có khoá phiên bản và kiểm tra toàn vẹn (SRI);
+  nếu mất mạng thì phiếu vẫn in, chỉ ô QR để trống.
+
+Trang in được dựng trong khung ẩn rồi mở hộp thoại in của trình duyệt (có xem trước, chọn máy in hoặc "Lưu thành PDF").
 
 ### Tổng hợp từ lệnh cũ (quản trị, chạy 1 lần sau khi deploy)
 
@@ -137,6 +152,7 @@ api/            Vercel Functions (Node, không phụ thuộc thư viện ngoài)
 public/
   index.html pc.js     Trang máy tính
   bom.js xlsx-lite.js  Tab Sản phẩm & BOM, Tạo lệnh SX từ BOM; đọc file Excel trên trình duyệt
+  print.js             In phiếu sản xuất (bố cục mẫu, mã QR)
   m/                   Ứng dụng điện thoại (PWA: manifest, service worker, icon)
   shared/core.js       Hàm dùng chung, tính tiến độ
 ```

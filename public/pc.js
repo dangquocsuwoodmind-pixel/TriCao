@@ -218,12 +218,15 @@ function bangPhieu(l) {
   const q = norm($('q').value);
   const ps = l.psx.filter(p => !q || l.ownText.includes(q) || p.searchText.includes(q));
   const dx = can(U, 'de_xuat');
-  return '<div class="scroll"><table><thead><tr><th>Mã phiếu</th><th>Vật liệu</th><th>Người thực hiện</th><th>Ngày nhận</th>' +
+  return '<div style="display:flex;align-items:center;gap:10px;margin-bottom:6px"><h3 style="margin:0;flex:1">Phiếu sản xuất (' + l.psx.length + ')</h3>' +
+    '<button class="sm" onclick="event.stopPropagation();inLenh(\'' + jsq(l.So_LSX) + '\')">🖨 In tất cả phiếu</button></div>' +
+    '<div class="scroll"><table><thead><tr><th>Mã phiếu</th><th>Vật liệu</th><th>Người thực hiện</th><th>Ngày nhận</th>' +
     '<th>Trạng thái</th><th>Công đoạn</th><th>Chi tiết</th><th>Tiến độ</th><th></th></tr></thead><tbody>' +
     ps.map(p => '<tr class="psx" onclick="moPhieu(event,\'' + jsq(p.Ma_PSX) + '\')">' +
       '<td><b>' + esc(p.Ma_PSX) + '</b></td><td class="wrap">' + esc(p.Vat_Lieu) + '</td><td>' + esc(p.nguoi) + '</td>' +
       '<td>' + esc(p.Ngay_Nhan_Phieu) + '</td><td>' + badge(p.Trang_Thai) + '</td><td>' + stepChips(p) + '</td>' +
       '<td>' + p.lines.length + '</td><td>' + bar(p.pct) + '</td><td class="act">' +
+      '<button class="sm" title="In phiếu" onclick="event.stopPropagation();inPhieu(\'' + jsq(p.Ma_PSX) + '\')">🖨</button>' +
       (dx ? '<button class="sm" onclick="event.stopPropagation();deXuatSua(\'' + jsq(l.So_LSX) + '\',\'' + jsq(p.Ma_PSX) + '\')">✎</button>' +
         '<button class="sm" title="Đề xuất xoá phiếu" onclick="event.stopPropagation();deXuatXoa(\'PSX\',\'' + jsq(p.Ma_PSX) + '\')">🗑</button>' : '') +
       '</td></tr>').join('') + '</tbody></table></div>';
@@ -320,9 +323,10 @@ function moPhieu(ev, ma) {
   const p = M.psx.find(x => x.Ma_PSX === ma); if (!p) return;
   $('drTitle').innerHTML = 'Phiếu ' + esc(p.Ma_PSX) + ' ' + badge(p.Trang_Thai);
   $('drSub').textContent = 'Thuộc lệnh ' + p.Lenh_SX;
-  let h = (can(U, 'de_xuat') ? '<div style="display:flex;gap:8px;justify-content:flex-end">' +
+  let h = '<div style="display:flex;gap:8px;justify-content:flex-end"><button class="pri" onclick="inPhieu(\'' + jsq(p.Ma_PSX) + '\')">🖨 In phiếu</button>' +
+    (can(U, 'de_xuat') ?
     '<button onclick="dongPhieu();deXuatSua(\'' + jsq(p.Lenh_SX) + '\',\'' + jsq(p.Ma_PSX) + '\')">✎ Đề xuất sửa phiếu</button>' +
-    '<button onclick="dongPhieu();deXuatXoa(\'PSX\',\'' + jsq(p.Ma_PSX) + '\')">🗑 Đề xuất xoá phiếu</button></div>' : '') +
+    '<button onclick="dongPhieu();deXuatXoa(\'PSX\',\'' + jsq(p.Ma_PSX) + '\')">🗑 Đề xuất xoá phiếu</button>' : '') + '</div>' +
     '<div class="meta"><div><b>Vật liệu</b>' + esc(p.Vat_Lieu) + '</div><div><b>Người thực hiện</b>' + esc(p.nguoi) + '</div>' +
     '<div><b>Ngày nhận phiếu</b>' + esc(p.Ngay_Nhan_Phieu) + '</div><div><b>Số chi tiết</b>' + p.lines.length + '</div>' +
     '<div><b>Tiến độ</b>' + bar(p.pct) + '</div></div>' +

@@ -15,6 +15,10 @@ const bomTT = {
 };
 const bomBadge = (tt, lx) => { const t = bomTT[lx && tt === 'DA_DUYET' ? 'DA_DUYET_LX' : tt] || [tt, 'b-new']; return '<span class="badge ' + t[1] + '">' + esc(t[0]) + '</span>'; };
 const bomChips = buoc => '<div class="steps">' + (buoc || []).map(s => '<span class="step">' + esc(s) + '</span>').join('') + '</div>';
+/** Đánh số công đoạn lặp để HIỂN THỊ: CẮT VÁN, DÁN BIÊN, CẮT VÁN → CẮT VÁN, DÁN BIÊN, CẮT VÁN 2 (dữ liệu BOM vẫn lưu tên gốc). */
+const bomDanhSo = buoc => { const c = {}; return (buoc || []).map(s => { c[s] = (c[s] || 0) + 1; return c[s] > 1 ? s + ' ' + c[s] : s; }); };
+/** Tên gốc của công đoạn (bỏ số lặp "CẮT VÁN 2" → "CẮT VÁN") */
+const bomGocCD = s => String(s == null ? '' : s).trim().replace(/\s+\d+$/, '');
 const bomSo = v => (v == null || v === '' ? '' : String(v));
 const bomList = (arr, cls, title) => arr && arr.length ? '<div class="' + cls + '">' + (title ? '<b>' + title + '</b>' : '') + '<ul style="margin:4px 0 0 18px;padding:0">' +
   arr.slice(0, 60).map(x => '<li>' + esc(x) + '</li>').join('') + (arr.length > 60 ? '<li>… và ' + (arr.length - 60) + ' mục khác</li>' : '') + '</ul></div>' : '';
@@ -181,7 +185,7 @@ function bomBangDong(lines) {
     lines.map((l, i) => '<tr class="' + (l.loai === 'CUM' ? 'cum' : '') + '"><td>' + (l.stt || i + 1) + '</td><td>' + esc(l.maCum) + '</td><td>' + esc(l.maPK) + '</td>' +
       '<td class="wrap">' + esc(l.ten) + (l.loai === 'CUM' ? ' <small class="muted">(cụm)</small>' : '') + '</td>' +
       '<td class="r">' + esc(bomSo(l.dai)) + '</td><td class="r">' + esc(bomSo(l.rong)) + '</td><td class="r">' + esc(bomSo(l.day)) + '</td><td class="r">' + esc(bomSo(l.slct)) + '</td>' +
-      '<td>' + esc(l.vatLieu) + '</td><td>' + (l.loai === 'CUM' ? '' : l.buoc.length ? bomChips(l.buoc) : '<span class="badge b-late">Chưa có</span>') +
+      '<td>' + esc(l.vatLieu) + '</td><td>' + (l.loai === 'CUM' ? '' : l.buoc.length ? bomChips(bomDanhSo(l.buoc)) : '<span class="badge b-late">Chưa có</span>') +
       (Object.keys(l.ghiChu || {}).length ? '<small class="muted">' + esc(Object.entries(l.ghiChu).map(([a, b]) => a + ': ' + b).join(' · ')) + '</small>' : '') + '</td></tr>').join('') +
     '</tbody></table></div></div>';
 }
@@ -257,22 +261,52 @@ function bomUpload(maSPsan) {
 }
 
 /* ---------- Sửa BOM ---------- */
+const bomMaxCD = () => (BD && BD.maxCD) || 11;
+let bomSoCotCD = 11;   // số cột CD trên bảng sửa (= 11, hoặc nhiều hơn nếu BOM cũ có dòng vượt 11 công đoạn)
+/** 1 ô chọn công đoạn (giá trị = tên gốc; nhãn của lựa chọn đang chọn được đánh số lại theo dòng) */
+function bomOCD(v, khoa) {
+  const ds = (BD && BD.steps) || [];
+  const opts = v && !ds.includes(v) ? ds.concat([v]) : ds;
+  return '<td><select data-cd class="w-cd"' + (khoa ? ' disabled' : '') + ' onchange="bomDanhSoDong(this.parentNode.parentNode)"><option value=""></option>' +
+    opts.map(s => '<option value="' + esc(s) + '"' + (s === v ? ' selected' : '') + '>' + esc(s) + '</option>').join('') + '</select></td>';
+}
+/** Cập nhật nhãn các ô công đoạn của 1 dòng: lần lặp thứ 2 trở đi hiện "CẮT VÁN 2", "DÁN BIÊN 2"… */
+function bomDanhSoDong(tr) {
+  const sels = [...tr.querySelectorAll('select[data-cd]')], c = {};
+  sels.forEach(sel => {
+    [...sel.options].forEach(o => { o.textContent = o.value; });
+    const v = sel.value; if (!v) return;
+    c[v] = (c[v] || 0) + 1;
+    if (c[v] > 1) sel.selectedOptions[0].textContent = v + ' ' + c[v];
+  });
+}
+/** Đổi loại dòng: dòng cụm không có công đoạn */
+function bomDoiLoai(sel) {
+  const tr = sel.closest('tr'), cum = sel.value === 'CUM';
+  tr.querySelectorAll('select[data-cd]').forEach(s => { s.disabled = cum; });
+}
 const bomO = (k, v, cls, ph) => '<td><input data-k="' + k + '" class="' + (cls || '') + '" value="' + esc(v == null ? '' : v) + '"' + (ph ? ' placeholder="' + esc(ph) + '"' : '') + '></td>';
 function bomDongSua(l) {
   l = l || { loai: 'CT', buoc: [], ghiChu: {} };
   const gc = Object.entries(l.ghiChu || {}).map(([a, b]) => a + ': ' + b).join('; ');
-  return '<tr data-pl="' + esc(l.maPL || '') + '"><td><select data-k="loai"><option value="CT"' + (l.loai !== 'CUM' ? ' selected' : '') + '>Chi tiết</option><option value="CUM"' + (l.loai === 'CUM' ? ' selected' : '') + '>Cụm</option></select></td>' +
+  const buoc = (l.buoc || []).map(bomGocCD), cum = l.loai === 'CUM';
+  let cds = ''; for (let i = 0; i < bomSoCotCD; i++) cds += bomOCD(buoc[i] || '', cum);
+  return '<tr data-pl="' + esc(l.maPL || '') + '"><td><select data-k="loai" onchange="bomDoiLoai(this)"><option value="CT"' + (l.loai !== 'CUM' ? ' selected' : '') + '>Chi tiết</option><option value="CUM"' + (l.loai === 'CUM' ? ' selected' : '') + '>Cụm</option></select></td>' +
     bomO('maCum', l.maCum, 'w-s') + bomO('maPK', l.maPK, 'w-s') + bomO('ten', l.ten, 'w-l') + bomO('dai', l.dai, 'w-n') + bomO('rong', l.rong, 'w-n') + bomO('day', l.day, 'w-n') +
-    bomO('slct', l.slct, 'w-n') + bomO('vatLieu', l.vatLieu, 'w-m') + bomO('buoc', (l.buoc || []).join(' > '), 'w-xl', 'CẮT VÁN > DÁN BIÊN > KHO THÀNH PHẨM') +
+    bomO('slct', l.slct, 'w-n') + bomO('vatLieu', l.vatLieu, 'w-m') + cds +
     bomO('ghiChu', gc, 'w-l', 'CẮT VÁN: ghi chú; …') +
     '<td class="act" style="white-space:nowrap"><button class="sm" title="Lên" onclick="bomDongLen(this)">↑</button><button class="sm" title="Chèn dòng dưới" onclick="bomDongChen(this)">＋</button><button class="sm" title="Xoá dòng" onclick="this.closest(\'tr\').remove()">✕</button></td></tr>';
 }
 function bomDongLen(b) { const tr = b.closest('tr'); if (tr.previousElementSibling) tr.parentNode.insertBefore(tr, tr.previousElementSibling); }
 function bomDongChen(b) { b.closest('tr').insertAdjacentHTML('afterend', bomDongSua()); }
+/** Sau khi vẽ bảng sửa: đánh số lại nhãn công đoạn lặp của mọi dòng */
+function bomDanhSoBang(m) { m.querySelectorAll('#bomEdit tbody tr').forEach(bomDanhSoDong); }
 function bomThuDong(m) {
   return [...m.querySelectorAll('#bomEdit tbody tr')].map(tr => {
     const o = { maPL: tr.dataset.pl };
     tr.querySelectorAll('[data-k]').forEach(i => { o[i.dataset.k] = i.value.trim(); });
+    // Ghi theo thứ tự cột, bỏ ô trống; luôn gửi tên gốc (không kèm số lặp)
+    o.buoc = o.loai === 'CUM' ? [] : [...tr.querySelectorAll('select[data-cd]')].map(s => bomGocCD(s.value)).filter(Boolean);
     const gc = {}; String(o.ghiChu || '').split(';').forEach(p => { const i = p.indexOf(':'); if (i > 0 && p.slice(i + 1).trim()) gc[p.slice(0, i).trim()] = p.slice(i + 1).trim(); });
     o.ghiChu = gc;
     return o;
@@ -284,17 +318,19 @@ async function bomSua(ma) {
   catch (e) { loi(e); return; } finally { loading(false); }
   dongPhieu();
   const v = r.version, dung = v.dungTrong.length;
+  bomSoCotCD = Math.max(bomMaxCD(), ...r.lines.map(l => (l.buoc || []).length));
   const body = (dung
     ? '<div class="warnbox">🔒 Phiên bản <b>' + esc(v.ma) + '</b> đang nằm trong lệnh sản xuất: <b>' + esc(v.dungTrong.join(', ')) + '</b>.<br>Khi lưu, hệ thống <b>sao chép thành phiên bản mới</b> và áp dụng thay đổi trên bản mới; bản cũ và các lệnh đã tạo giữ nguyên.</div>'
     : '<div class="infobox">Phiên bản chưa dùng trong lệnh nào – sửa trực tiếp. Sau khi lưu, phiên bản chuyển về <b>Chờ duyệt</b> và chỉ dùng tạo lệnh được khi đã duyệt lại.</div>') +
-    '<p class="muted" style="margin:6px 0">Quy trình: ghi các công đoạn theo thứ tự, ngăn cách bằng dấu <b>&gt;</b>. Công đoạn lặp lại (vd. cắt ván 2 lần) cứ ghi lại tên, hệ thống tự đánh số khi tạo phiếu. Danh mục: ' +
-    BD.steps.map(s => '<span class="step">' + esc(s) + '</span>').join(' ') + '</p>' +
-    '<div class="scroll" style="max-height:55vh"><table id="bomEdit" class="bomed"><thead><tr><th>Loại</th><th>Mã cụm</th><th>Mã PK</th><th>Tên chi tiết</th><th>Dài</th><th>Rộng</th><th>Dày</th><th>SLCT</th><th>Vật liệu</th><th>Quy trình công đoạn</th><th>Ghi chú công đoạn</th><th></th></tr></thead><tbody>' +
+    '<p class="muted" style="margin:6px 0">Quy trình: chọn công đoạn theo thứ tự ở các cột <b>CD1 → CD' + bomMaxCD() + '</b> (giống phiếu sản xuất), ô nào không dùng để trống. ' +
+    'Công đoạn lặp lại (vd. cắt ván / dán biên 2 lần) cứ chọn lại cùng tên – màn hình tự hiện "CẮT VÁN 2", dữ liệu BOM vẫn lưu tên gốc và hệ thống tự đánh số khi tạo phiếu.</p>' +
+    '<div class="scroll" style="max-height:55vh"><table id="bomEdit" class="bomed"><thead><tr><th>Loại</th><th>Mã cụm</th><th>Mã PK</th><th>Tên chi tiết</th><th>Dài</th><th>Rộng</th><th>Dày</th><th>SLCT</th><th>Vật liệu</th>' +
+    Array.from({ length: bomSoCotCD }, (_, i) => '<th>CD' + (i + 1) + '</th>').join('') + '<th>Ghi chú công đoạn</th><th></th></tr></thead><tbody>' +
     r.lines.map(bomDongSua).join('') + '</tbody></table></div>' +
     '<div class="form" style="margin-top:10px"><label>Biến thể (đổi tên = sao chép sang biến thể mới)<input id="bomBT" value="' + esc(v.bt) + '"></label>' +
     '<label class="full" style="grid-column:span 2">Ghi chú phiên bản / lý do sửa<input id="bomGC" value="' + esc(v.ghiChu) + '"></label></div><div id="bomKQ"></div>';
   modal({
-    title: 'Sửa BOM ' + esc(v.ma) + bomBT(v.bt), wide: true, body,
+    title: 'Sửa BOM ' + esc(v.ma) + bomBT(v.bt), wide: true, body, onOpen: bomDanhSoBang,
     buttons: [
       { t: '+ Thêm dòng', fn: m => { m.querySelector('#bomEdit tbody').insertAdjacentHTML('beforeend', bomDongSua()); return false; } },
       { t: 'Kiểm tra', fn: async m => {
