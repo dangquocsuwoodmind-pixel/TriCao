@@ -102,6 +102,21 @@ Bố cục theo mẫu phiếu Excel cũ, mỗi phiếu 1 trang A4 ngang:
 
 Trang in được dựng trong khung ẩn rồi mở hộp thoại in của trình duyệt (có xem trước, chọn máy in hoặc "Lưu thành PDF").
 
+### Quét mã & nhập sản lượng (điện thoại)
+
+Tab **📷 Quét nhập** trên ứng dụng điện thoại → quét QR trên phiếu in (hoặc gõ mã phiếu) → chọn công đoạn → nhập số lượng từng dòng → **Lưu**.
+Cũng mở được từ màn hình phiếu (nút **✍ Nhập sản lượng**). API `/api/sanluong`, ghi vào `Ghi_San_Luong` (cùng định dạng cột và thời gian với dữ liệu cũ).
+- Bộ đọc QR: `BarcodeDetector` có sẵn (Android Chrome); iPhone dùng **jsQR 1.4.0** (Apache-2.0) nạp từ jsDelivr, khoá phiên bản + SRI.
+  Camera cần HTTPS và quyền camera; không có camera thì nhập mã tay.
+- **Phân quyền theo công đoạn**: tab Tài khoản (máy tính) → mục *Công đoạn được nhập sản lượng* (lưu ở cột `Cong_Doan_Nhap` của `_Tai_Khoan`).
+  Quyền theo tên gốc: được *CẮT VÁN* thì nhập được cả *CẮT VÁN 2, 3*. "Tất cả công đoạn" = `*`. Quản trị nhập được mọi công đoạn.
+  Có gợi ý theo cột `Nguoi_Phu_Trach` của sheet `Cong_Doan`. Vai trò (xem/đề xuất/duyệt) không ảnh hưởng quyền nhập.
+- **Nhảy cóc công đoạn**: khi ghi N chi tiết ở công đoạn k, mọi công đoạn đứng trước trên phiếu phải có ít nhất (đã có ở k + N).
+  Nếu thiếu, ứng dụng cảnh báo từng công đoạn/dòng thiếu bao nhiêu và **bắt xác nhận nhập bù**; xác nhận thì hệ thống ghi thêm
+  các lượt bù (ghi chú `[Nhập bù] khi ghi …`, người cập nhật là người xác nhận) cùng lượt chính trong **một lần ghi**.
+- **Vượt tổng SL** của dòng: cảnh báo và bắt xác nhận (ghi chú `[Vượt tổng SL]`). Phiếu *Huỷ*/*Hoàn thành* không nhận sản lượng.
+- Máy chủ luôn kiểm tra lại quyền, dòng thuộc phiếu, số nguyên dương, nhảy cóc, vượt tổng – không phụ thuộc vào ứng dụng.
+
 ### Tổng hợp từ lệnh cũ (quản trị, chạy 1 lần sau khi deploy)
 
 Tab *Sản phẩm & BOM* → **⇪ Tổng hợp từ lệnh cũ**: suy ngược sản phẩm, phiên bản BOM, biến thể (từ tên lệnh `MLM6626`…) và liên kết `LSX_BOM` từ các lệnh đã có;
@@ -148,7 +163,7 @@ api/            Vercel Functions (Node, không phụ thuộc thư viện ngoài)
   _lib/store.js    Sheet phụ, tài khoản, phiên, phân quyền, nhật ký
   _lib/lsx.js      Sửa / xoá dây chuyền / khôi phục
   _lib/bom.js      Sản phẩm, phiên bản BOM, gộp phiếu, ghi lệnh từ BOM
-  auth.js data.js requests.js accounts.js bom.js lenh.js
+  auth.js data.js requests.js accounts.js bom.js lenh.js sanluong.js
 public/
   index.html pc.js     Trang máy tính
   bom.js xlsx-lite.js  Tab Sản phẩm & BOM, Tạo lệnh SX từ BOM; đọc file Excel trên trình duyệt

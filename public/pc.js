@@ -534,9 +534,10 @@ async function taiTK() {
   try { TK = await api('/api/accounts'); veTK(); } catch (e) { loi(e); }
 }
 function veTK() {
-  $('dsTK').innerHTML = '<table><thead><tr><th>Email</th><th>Họ tên</th><th>Vai trò</th><th>Nền tảng</th><th>Quyền BOM / lệnh SX</th><th>Trạng thái</th><th>Ngày tạo</th><th></th></tr></thead><tbody>' +
+  $('dsTK').innerHTML = '<table><thead><tr><th>Email</th><th>Họ tên</th><th>Vai trò</th><th>Nền tảng</th><th>Quyền BOM / lệnh SX</th><th>Nhập sản lượng công đoạn</th><th>Trạng thái</th><th>Ngày tạo</th><th></th></tr></thead><tbody>' +
     TK.list.map((a, i) => '<tr><td>' + esc(a.email) + '</td><td>' + esc(a.name) + '</td><td>' + esc(a.roleName) + '</td><td>' + esc(TK.platforms[a.platform] || a.platform) + '</td>' +
       '<td class="wrap"><small>' + (a.role === 'admin' ? 'Tất cả (quản trị)' : esc((a.perms || []).map(p => TK.perms[p] || p).join(', ') || '—')) + '</small></td>' +
+      '<td class="wrap"><small>' + (a.role === 'admin' || (a.congDoan || []).includes('*') ? 'Tất cả' : esc((a.congDoan || []).join(', ') || '—')) + '</small></td>' +
       '<td>' + (a.active ? '<span class="badge b-done">Hoạt động</span>' : '<span class="badge b-late">Đã khoá</span>') + '</td><td>' + esc(a.created) + '</td>' +
       '<td class="act"><button class="sm" onclick="suaTK(' + i + ')">Sửa</button></td></tr>').join('') + '</tbody></table>';
 }
@@ -554,16 +555,29 @@ function suaTK(i) {
       '<label style="flex-direction:row;align-items:center;gap:6px;margin-top:20px"><input type="checkbox" id="tkA"' + (!a || a.active ? ' checked' : '') + '> Đang hoạt động</label>' +
       '<label class="full">Quyền Sản phẩm / BOM / Tạo lệnh SX (chỉ dùng trên máy tính; quản trị có tất cả)<span class="perms">' +
       Object.keys(TK.perms || {}).map(p => '<span><input type="checkbox" data-perm-cb="' + p + '"' + (a && (a.perms || []).includes(p) ? ' checked' : '') + '> ' + esc(TK.perms[p]) + '</span>').join('') +
-      '</span></label></div>' +
-      '<p class="muted">Người upload/sửa BOM và người tạo lệnh không được tự duyệt – cần ít nhất 2 người có quyền duyệt tương ứng.</p>',
+      '</span></label>' +
+      '<label class="full">Công đoạn được nhập sản lượng (quét mã trên điện thoại; quyền theo tên gốc – CẮT VÁN gồm cả CẮT VÁN 2, 3…)<span class="perms cdq">' +
+      '<span><input type="checkbox" data-cd-cb="*"' + (a && (a.congDoan || []).includes('*') ? ' checked' : '') + '> <b>Tất cả công đoạn</b></span>' +
+      (TK.congDoan || []).map(c => '<span><input type="checkbox" data-cd-cb="' + esc(c) + '"' + (a && (a.congDoan || []).includes(c) ? ' checked' : '') + '> ' + esc(c) + '</span>').join('') +
+      '</span><small class="muted" id="tkGoiY"></small></label></div>' +
+      '<p class="muted">Người upload/sửa BOM và người tạo lệnh không được tự duyệt – cần ít nhất 2 người có quyền duyệt tương ứng. Quản trị nhập được mọi công đoạn.</p>',
     onOpen: m => {
       const e = m.querySelector('#tkE'), n = m.querySelector('#tkN');
-      e.addEventListener('change', () => { const x = TK.nguoiDung.find(z => z.email.toLowerCase() === e.value.trim().toLowerCase()); if (x && !n.value) n.value = x.name; });
+      // Gợi ý công đoạn theo cột Nguoi_Phu_Trach của sheet Cong_Doan
+      const goiY = () => {
+        const g = (TK.goiYCongDoan || {})[e.value.trim().toLowerCase()] || [], el = m.querySelector('#tkGoiY');
+        el.innerHTML = g.length ? 'Theo sheet Cong_Doan, người này phụ trách: <b>' + esc(g.join(', ')) + '</b> <button type="button" class="sm link" id="tkApGoiY">Chọn theo gợi ý</button>' : '';
+        const b = m.querySelector('#tkApGoiY');
+        if (b) b.onclick = () => m.querySelectorAll('[data-cd-cb]').forEach(x => { if (g.includes(x.dataset.cdCb)) x.checked = true; });
+      };
+      e.addEventListener('change', () => { const x = TK.nguoiDung.find(z => z.email.toLowerCase() === e.value.trim().toLowerCase()); if (x && !n.value) n.value = x.name; goiY(); });
+      goiY();
     },
     buttons: [{ t: 'Lưu', cls: 'pri', fn: async m => {
       const g = id => m.querySelector(id);
       await api('/api/accounts', { body: { a: 'save', email: g('#tkE').value, name: g('#tkN').value, role: g('#tkR').value, platform: g('#tkP').value, password: g('#tkW').value, active: g('#tkA').checked,
-        perms: [...m.querySelectorAll('[data-perm-cb]')].filter(x => x.checked).map(x => x.dataset.permCb) } });
+        perms: [...m.querySelectorAll('[data-perm-cb]')].filter(x => x.checked).map(x => x.dataset.permCb),
+        congDoan: [...m.querySelectorAll('[data-cd-cb]')].filter(x => x.checked).map(x => x.dataset.cdCb) } });
       toast('Đã lưu tài khoản'); taiTK();
     } }]
   });

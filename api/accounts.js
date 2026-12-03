@@ -1,11 +1,12 @@
 // /api/accounts – quản lý tài khoản & xem nhật ký (chỉ quản trị, chỉ trên máy tính).
 //   GET                    danh sách tài khoản + danh sách Nguoi_Dung (gợi ý)
 //   GET ?a=log             200 dòng nhật ký gần nhất
-//   POST {a:'save', email, name, role, platform, active, password?, perms?:['bom_up',...]}
+//   POST {a:'save', email, name, role, platform, active, password?, perms?:['bom_up',...], congDoan?:['CẮT VÁN',...|'*']}
+// congDoan: công đoạn tài khoản được nhập sản lượng (theo tên gốc; "*" = tất cả).
 import { handler, body, needMethod, HttpError, nowVN } from './_lib/http.js';
 import { batchGet, q } from './_lib/google.js';
 import {
-  S, requireUser, readAccounts, saveAccount, hashPw, validPw, publicUser, toObjects, log, ROLES, PLATFORMS, PERMS
+  S, requireUser, readAccounts, saveAccount, hashPw, validPw, publicUser, toObjects, log, ROLES, PLATFORMS, PERMS, cleanCongDoan
 } from './_lib/store.js';
 
 export default handler(async (req) => {
@@ -17,9 +18,16 @@ export default handler(async (req) => {
       const [v] = await batchGet([q(S.nk)]);
       return { ok: true, list: toObjects(v).reverse().slice(0, 300).map(({ _r, ...x }) => x) };
     }
-    const [nd] = await batchGet([q(S.nd)]);
+    const [nd, cd] = await batchGet([q(S.nd), q(S.cd)]);
+    // Danh mục công đoạn (tên gốc, bỏ số lặp) + gợi ý người phụ trách theo sheet Cong_Doan
+    const BUOC = ['BỊ LIỆU', 'CẮT VÁN', 'CNC', 'DÁN BIÊN', 'ĐỊNH HÌNH', 'KHOAN THỦ CÔNG', '6 MẶT', 'KHOAN NGANG', 'MANG CÁ', 'ÉP VÁN', 'UV', 'KHO THÀNH PHẨM'];
+    const cdRows = toObjects(cd);
+    const congDoan = cleanCongDoan(BUOC.concat(cdRows.map(c => c.Ten_Cong_Doan)));
+    const goiY = {};
+    cdRows.forEach(c => String(c.Nguoi_Phu_Trach || '').split(/[,;s]+/).map(e => e.trim().toLowerCase()).filter(Boolean)
+      .forEach(e => { const g = cleanCongDoan([c.Ten_Cong_Doan])[0]; if (g) (goiY[e] = goiY[e] || []).includes(g) || goiY[e].push(g); }));
     return {
-      ok: true, roles: ROLES, platforms: PLATFORMS, perms: PERMS,
+      ok: true, roles: ROLES, platforms: PLATFORMS, perms: PERMS, congDoan, goiYCongDoan: goiY,
       list: (await readAccounts(true)).map(publicUser),
       nguoiDung: toObjects(nd).map(o => ({ email: String(o.Ma_NV || '').trim(), name: o.Ho_Ten }))
     };
@@ -47,12 +55,13 @@ export default handler(async (req) => {
     throw new HttpError(400, 'Không thể tự khoá, tự hạ quyền hoặc tự chặn truy cập máy tính của chính mình');
 
   const perms = Array.isArray(b.perms) ? [...new Set(b.perms.filter(p => PERMS[p]))] : (old?.perms || []);
+  const congDoan = Array.isArray(b.congDoan) ? cleanCongDoan(b.congDoan) : (old?.congDoan || []);
   const acc = {
-    ...(old || {}), email, name: String(b.name || '').trim() || email, role: b.role, platform: b.platform, active, perms,
+    ...(old || {}), email, name: String(b.name || '').trim() || email, role: b.role, platform: b.platform, active, perms, congDoan,
     hash: b.password ? hashPw(b.password) : old.hash, created: old?.created || nowVN(), note: String(b.note || old?.note || '').slice(0, 200)
   };
   await saveAccount(acc);
   await log(u, old ? 'SUA_TAI_KHOAN' : 'TAO_TAI_KHOAN', email,
-    { role: acc.role, platform: acc.platform, active, perms: perms.join(','), doiMatKhau: !!b.password });
+    { role: acc.role, platform: acc.platform, active, perms: perms.join(','), congDoan: congDoan.join(', '), doiMatKhau: !!b.password });
   return { ok: true, user: publicUser(acc) };
 });

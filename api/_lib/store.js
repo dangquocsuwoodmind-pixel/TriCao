@@ -12,7 +12,7 @@ export const S = {
 /** Sheet phụ do hệ thống này tạo (tự tạo nếu chưa có). Không đụng tới cấu trúc sheet gốc.
  *  Sheet đã có mà thiếu cột ở cuối (bản cũ) sẽ được tự thêm cột + tiêu đề. */
 export const HELPER = {
-  [S.tk]: { hidden: true, head: ['Email', 'Ho_Ten', 'Vai_Tro', 'Nen_Tang', 'Mat_Khau', 'Kich_Hoat', 'Ngay_Tao', 'Ghi_Chu', 'Quyen'] },
+  [S.tk]: { hidden: true, head: ['Email', 'Ho_Ten', 'Vai_Tro', 'Nen_Tang', 'Mat_Khau', 'Kich_Hoat', 'Ngay_Tao', 'Ghi_Chu', 'Quyen', 'Cong_Doan_Nhap'] },
   [S.yc]: { hidden: false, head: ['ID', 'Loai', 'Doi_Tuong', 'So_LSX', 'Tom_Tat', 'Noi_Dung', 'Ly_Do', 'Nguoi_De_Xuat', 'Thoi_Gian_De_Xuat', 'Trang_Thai', 'Nguoi_Duyet', 'Thoi_Gian_Duyet', 'Ghi_Chu_Duyet'] },
   [S.tr]: { hidden: true, head: ['Thoi_Gian', 'Yeu_Cau_ID', 'Sheet', 'Khoa', 'Du_Lieu'] },
   [S.nk]: { hidden: false, head: ['Thoi_Gian', 'Nguoi', 'Nen_Tang', 'Hanh_Dong', 'Doi_Tuong', 'Chi_Tiet'] },
@@ -34,6 +34,15 @@ export const PERMS = {
   lsx_duyet: 'Phê duyệt lệnh SX từ BOM'
 };
 export const hasPerm = (u, p) => !!u && (u.role === 'admin' || (u.perms || []).includes(p));
+
+/* ---------------- Quyền nhập sản lượng theo công đoạn ----------------
+   Cột Cong_Doan_Nhap của _Tai_Khoan: danh sách tên công đoạn gốc (vd. "CẮT VÁN, 6 MẶT"), "*" = mọi công đoạn.
+   Quyền theo tên gốc: được nhập CẮT VÁN thì cũng nhập được CẮT VÁN 2, CẮT VÁN 3. Quản trị nhập được mọi công đoạn. */
+const khongDau = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[đĐ]/g, 'D').toUpperCase().replace(/[^A-Z0-9*]+/g, ' ').trim();
+export const buocGoc = s => khongDau(s).replace(/\s+\d+$/, '');
+export const cleanCongDoan = list => [...new Set((Array.isArray(list) ? list : String(list || '').split(/[,;\n]+/))
+  .map(s => String(s).normalize('NFC').toUpperCase().replace(/\s+/g, ' ').trim()).filter(Boolean).map(s => (s === '*' ? '*' : s.replace(/\s+\d+$/, ''))))].slice(0, 50);
+export const duocNhap = (u, buoc) => !!u && (u.role === 'admin' || (u.congDoan || []).includes('*') || (u.congDoan || []).some(c => buocGoc(c) === buocGoc(buoc)));
 
 /* ---------------- Vai trò & quyền ---------------- */
 export const ROLES = {
@@ -125,7 +134,8 @@ export async function readAccounts(force = false) {
     _r: o._r, email: String(o.Email).trim().toLowerCase(), name: o.Ho_Ten, role: o.Vai_Tro || 'xem',
     platform: o.Nen_Tang || 'ca_hai', hash: o.Mat_Khau, active: !/^(0|FALSE|KHÔNG|NO)$/i.test(String(o.Kich_Hoat).trim()),
     created: o.Ngay_Tao, note: o.Ghi_Chu,
-    perms: String(o.Quyen || '').split(/[\s,;]+/).filter(p => PERMS[p])
+    perms: String(o.Quyen || '').split(/[\s,;]+/).filter(p => PERMS[p]),
+    congDoan: cleanCongDoan(o.Cong_Doan_Nhap)
   })).filter(a => a.email);
   accCache = { at: Date.now(), list };
   return list;
@@ -133,16 +143,16 @@ export async function readAccounts(force = false) {
 export function clearAccCache() { accCache = { at: 0, list: null }; }
 
 export const accRow = a => [a.email, a.name || '', a.role, a.platform, a.hash || '', a.active ? '1' : '0', a.created || nowVN(), a.note || '',
-  (a.perms || []).filter(p => PERMS[p]).join(',')];
+  (a.perms || []).filter(p => PERMS[p]).join(','), (a.congDoan || []).join(', ')];
 
 export async function saveAccount(a) {
   await ensureSheets();
-  if (a._r) await updateValues(q(S.tk) + `!A${a._r}:I${a._r}`, [accRow(a)]);
+  if (a._r) await updateValues(q(S.tk) + `!A${a._r}:J${a._r}`, [accRow(a)]);
   else await append(S.tk, [accRow(a)]);
   clearAccCache();
 }
 
-export const publicUser = a => ({ email: a.email, name: a.name, role: a.role, roleName: ROLES[a.role]?.ten || a.role, platform: a.platform, active: a.active, created: a.created, perms: a.perms || [] });
+export const publicUser = a => ({ email: a.email, name: a.name, role: a.role, roleName: ROLES[a.role]?.ten || a.role, platform: a.platform, active: a.active, created: a.created, perms: a.perms || [], congDoan: a.congDoan || [] });
 
 /* ---------------- Phiên đăng nhập (cookie ký HMAC, gắn nền tảng) ---------------- */
 const SECRET = () => {

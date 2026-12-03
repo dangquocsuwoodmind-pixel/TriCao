@@ -77,19 +77,20 @@ function demYC() {
 // Tự làm mới khi mở lại ứng dụng sau hơn 1 phút
 document.addEventListener('visibilitychange', () => { if (!document.hidden && U && Date.now() - dataAt > 60_000) { taiDuLieu(false); taiYC(); } });
 
-/* ---------- Điều hướng theo hash: #lsx, #lsx/<so>, #psx/<ma>, #sl, #yc, #yc/<id>, #toi ---------- */
+/* ---------- Điều hướng theo hash: #lsx, #lsx/<so>, #psx/<ma>, #quet, #nhap/<ma phiếu>, #sl, #yc, #yc/<id>, #toi ---------- */
 const route = () => (location.hash.slice(1) || 'lsx').split('/').map(decodeURIComponent);
 function diTab(v) { location.hash = v; }
 window.addEventListener('hashchange', render);
 function render() {
   if (!U) return;
   const [v, id] = route();
-  const tab = v === 'psx' ? 'lsx' : v;
+  if (v !== 'quet') tatQuet();                       // rời màn hình quét → tắt camera
+  const tab = v === 'psx' ? 'lsx' : v === 'nhap' ? 'quet' : v;
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.v === tab));
   $('back').hidden = !id;
   const view = $('view');
   if (!M) { view.innerHTML = '<div class="empty">Đang tải…</div>'; return; }
-  const fn = { lsx: id ? vLSX : vDanhSach, psx: vPhieu, sl: vSanLuong, yc: id ? vYC : vDsYC, toi: vToi }[v] || vDanhSach;
+  const fn = { lsx: id ? vLSX : vDanhSach, psx: vPhieu, quet: vQuet, nhap: vNhap, sl: vSanLuong, yc: id ? vYC : vDsYC, toi: vToi }[v] || vDanhSach;
   fn(view, id);
   if (!id) window.scrollTo(0, 0);
 }
@@ -145,6 +146,7 @@ function vPhieu(view, ma) {
   view.innerHTML = '<div class="card"><div class="row"><div class="grow t1">' + esc(p.Vat_Lieu) + '</div>' + badge(p.Trang_Thai) + '</div>' +
     '<div class="meta"><div><b>Lệnh</b><a href="#lsx/' + encodeURIComponent(p.Lenh_SX) + '">' + esc(p.Lenh_SX) + '</a></div><div><b>Người thực hiện</b>' + esc(p.nguoi) + '</div>' +
     '<div><b>Ngày nhận</b>' + esc(p.Ngay_Nhan_Phieu) + '</div><div><b>Lượt ghi SL</b>' + p.soSL + '</div></div>' + stepChips(p) + bar(p.pct) + '</div>' +
+    (p.steps.some(x => duocNhap(x.ten)) ? '<button class="pri block" style="margin-bottom:10px" onclick="location.hash=\'nhap/' + encodeURIComponent(p.Ma_PSX) + '\'">✍ Nhập sản lượng</button>' : '') +
     (can(U, 'de_xuat') ? '<div class="acts"><button onclick="suaLSX(\'' + jsq(p.Lenh_SX) + '\',\'' + jsq(p.Ma_PSX) + '\')">✎ Đề xuất sửa</button><button onclick="xoa(\'PSX\',\'' + jsq(p.Ma_PSX) + '\')">🗑 Đề xuất xoá</button></div>' : '') +
     '<h3>Chi tiết (' + p.lines.length + ') – đã làm / tổng</h3><div class="card lines">' +
     (p.lines.length ? p.lines.map(l => {
@@ -284,12 +286,205 @@ function huyYC(id) {
   });
 }
 
+/* ======================= QUÉT MÃ & NHẬP SẢN LƯỢNG ======================= */
+/** Quyền nhập theo công đoạn (máy chủ kiểm tra lại): tên gốc, "CẮT VÁN" cho phép cả "CẮT VÁN 2". */
+const goc = s => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[đĐ]/g, 'D').toUpperCase().replace(/[^A-Z0-9*]+/g, ' ').trim().replace(/\s+\d+$/, '');
+const duocNhap = buoc => !!U && (U.role === 'admin' || (U.congDoan || []).includes('*') || (U.congDoan || []).some(c => goc(c) === goc(buoc)));
+const phieuDong = p => /HỦY|HUỶ|HOÀN THÀNH/.test(norm(p.Trang_Thai));
+
+/** Chuỗi quét được → mã phiếu. Nhận: mã phiếu, mã dòng (…-P01-03), hoặc đường dẫn có #psx/… / #nhap/… */
+function maTuQR(t) {
+  t = String(t || '').trim();
+  const m = t.match(/#(?:psx|nhap)\/([^/?#\s]+)/i); if (m) t = decodeURIComponent(m[1]);
+  t = t.toUpperCase();
+  if (M.psxTheoMa[norm(t)]) return M.psxTheoMa[norm(t)].Ma_PSX;
+  const d = t.replace(/-\d+$/, '');                     // mã dòng → mã phiếu
+  return M.psxTheoMa[norm(d)] ? M.psxTheoMa[norm(d)].Ma_PSX : null;
+}
+
+let quet = null;   // { stream, timer, det, last, lastAt }
+function tatQuet() {
+  if (!quet) return;
+  clearTimeout(quet.timer); quet.dung = true;
+  if (quet.stream) quet.stream.getTracks().forEach(t => t.stop());
+  quet = null;
+}
+let jsQRLib = null;
+function napJsQR() {     // dự phòng cho iPhone (Safari chưa có BarcodeDetector) – jsQR 1.4.0, khoá phiên bản + kiểm tra toàn vẹn
+  if (window.jsQR) return Promise.resolve(window.jsQR);
+  if (jsQRLib) return jsQRLib;
+  jsQRLib = new Promise(ok => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js';
+    s.integrity = 'sha384-b5Ya4Bq3qCyz39m2ISh+4DxjAIljdeFwK/BsXLuj9gugaNwAcj/ia15fxNZL9Nlx';
+    s.crossOrigin = 'anonymous';
+    s.onload = () => ok(window.jsQR || null);
+    s.onerror = () => { jsQRLib = null; ok(null); };
+    document.head.appendChild(s);
+  });
+  return jsQRLib;
+}
+function moPhieuQuet(text) {
+  const ma = maTuQR(text);
+  if (!ma) { toast('Không tìm thấy phiếu "' + String(text).slice(0, 40) + '"'); return false; }
+  if (navigator.vibrate) navigator.vibrate(80);
+  tatQuet();
+  location.hash = 'nhap/' + encodeURIComponent(ma);
+  return true;
+}
+function vQuet(view) {
+  setTitle('Quét mã phiếu');
+  view.innerHTML = '<div class="scan"><video id="scVideo" playsinline muted></video><div class="khung"></div><div id="scMsg" class="scmsg">Đang mở camera…</div></div>' +
+    '<p class="t2" style="text-align:center;margin:8px 0 2px">Đưa mã QR trên phiếu sản xuất vào giữa khung</p>' +
+    '<h3>Hoặc nhập mã phiếu</h3><form class="row" onsubmit="event.preventDefault();moPhieuQuet(this.ma.value)">' +
+    '<input name="ma" id="scMa" placeholder="vd. MO261003-HT-P19" autocapitalize="characters" autocomplete="off" style="flex:1"><button class="pri">Mở</button></form>' +
+    '<div id="scGoiY"></div>';
+  const inp = $('scMa');
+  inp.addEventListener('input', () => {
+    const q = norm(inp.value);
+    $('scGoiY').innerHTML = q.length < 3 ? '' : M.psx.filter(p => norm(p.Ma_PSX).includes(q) && !phieuDong(p)).slice(0, 8).map(p =>
+      '<div class="card tap" onclick="moPhieuQuet(\'' + jsq(p.Ma_PSX) + '\')"><b>' + esc(p.Ma_PSX) + '</b><div class="t2">' + esc(p.Vat_Lieu) + ' · ' + p.lines.length + ' chi tiết</div></div>').join('');
+  });
+  batCamera();
+}
+async function batCamera() {
+  tatQuet();
+  const q = quet = { dung: false };
+  const msg = t => { const el = $('scMsg'); if (el) { el.textContent = t; el.hidden = !t; } };
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { msg('Thiết bị không hỗ trợ camera – hãy nhập mã phiếu bên dưới'); return; }
+  try {
+    q.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+  } catch (e) {
+    msg(e && e.name === 'NotAllowedError' ? 'Chưa cho phép dùng camera. Vào cài đặt trình duyệt → cho phép Camera, hoặc nhập mã bên dưới.' : 'Không mở được camera – hãy nhập mã phiếu bên dưới');
+    return;
+  }
+  if (q.dung || quet !== q) { q.stream.getTracks().forEach(t => t.stop()); return; }
+  const v = $('scVideo'); if (!v) { tatQuet(); return; }
+  v.srcObject = q.stream; await v.play().catch(() => {});
+  // Ưu tiên bộ đọc có sẵn (Android Chrome); không có thì dùng jsQR
+  if ('BarcodeDetector' in window) {
+    try { if ((await BarcodeDetector.getSupportedFormats()).includes('qr_code')) q.det = new BarcodeDetector({ formats: ['qr_code'] }); } catch (e) { /* dùng jsQR */ }
+  }
+  const lib = q.det ? null : await napJsQR();
+  if (!q.det && !lib) { msg('Không tải được bộ đọc mã – hãy nhập mã phiếu bên dưới'); return; }
+  msg('');
+  const cv = document.createElement('canvas'), ctx = cv.getContext('2d', { willReadFrequently: true });
+  const vong = async () => {
+    if (q.dung || quet !== q) return;
+    let text = null;
+    try {
+      if (v.readyState >= 2 && v.videoWidth) {
+        if (q.det) { const r = await q.det.detect(v); if (r.length) text = r[0].rawValue; }
+        else {
+          const sc = Math.min(1, 720 / Math.max(v.videoWidth, v.videoHeight));
+          cv.width = Math.round(v.videoWidth * sc); cv.height = Math.round(v.videoHeight * sc);
+          ctx.drawImage(v, 0, 0, cv.width, cv.height);
+          const r = lib(ctx.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height, { inversionAttempts: 'dontInvert' });
+          if (r) text = r.data;
+        }
+      }
+    } catch (e) { /* khung hình lỗi – bỏ qua */ }
+    if (text && !(text === q.last && Date.now() - q.lastAt < 3000)) {
+      q.last = text; q.lastAt = Date.now();
+      if (moPhieuQuet(text)) return;
+    }
+    q.timer = setTimeout(vong, 180);
+  };
+  vong();
+}
+
+/* ---------- Nhập sản lượng 1 phiếu ---------- */
+const nhapCD = {};        // mã phiếu → công đoạn đang chọn
+function vNhap(view, ma) {
+  const p = M.psxTheoMa[norm(ma)];
+  if (!p) { view.innerHTML = '<div class="empty">Không tìm thấy phiếu ' + esc(ma) + '.</div><button class="block" onclick="diTab(\'quet\')">📷 Quét lại</button>'; return; }
+  setTitle('Nhập ' + p.Ma_PSX);
+  const duoc = p.steps.filter(s => duocNhap(s.ten));
+  let cd = nhapCD[p.Ma_PSX];
+  if (!cd || !duoc.some(s => s.ten === cd)) { const c = duoc.find(s => s.tong === 0 || s.xong < s.tong) || duoc[0]; cd = c ? c.ten : null; }
+  nhapCD[p.Ma_PSX] = cd;
+  const k = p.steps.findIndex(s => s.ten === cd);
+  const head = '<div class="card"><div class="row"><div class="grow"><div class="t1">' + esc(p.Ma_PSX) + '</div><div class="t2">' + esc(p.Vat_Lieu) + ' · lệnh ' + esc(p.Lenh_SX) + '</div></div>' + badge(p.Trang_Thai) + '</div>' +
+    '<div class="t2" style="margin-top:4px">' + esc([...new Set(p.lines.map(l => { const i = String(l.Nhan).indexOf(' - '); return i > 0 ? l.Nhan.slice(i + 3) : l.Nhan; }))].join(' / ')) + '</div></div>';
+  if (phieuDong(p)) { view.innerHTML = head + '<div class="warnbox">Phiếu đang ở trạng thái "' + esc(p.Trang_Thai) + '" – không ghi sản lượng.</div>'; return; }
+  if (!duoc.length) {
+    view.innerHTML = head + '<div class="warnbox">Bạn chưa được phân quyền nhập công đoạn nào của phiếu này (' + esc(p.steps.map(s => s.ten).join(', ')) + '). Liên hệ quản trị để được cấp quyền.</div>' +
+      '<button class="block" onclick="location.hash=\'psx/' + encodeURIComponent(p.Ma_PSX) + '\'">Xem chi tiết phiếu</button>';
+    return;
+  }
+  const chip = (s, i) => {
+    const ok = duocNhap(s.ten), xong = s.tong > 0 && s.xong >= s.tong;
+    return '<button class="cdb' + (s.ten === cd ? ' on' : '') + (xong ? ' xong' : '') + '"' + (ok ? ' onclick="nhapCD[\'' + jsq(p.Ma_PSX) + '\']=\'' + jsq(s.ten) + '\';render()"' : ' disabled') + '>' +
+      '<span class="n">' + (i + 1) + '</span>' + (ok ? '' : '🔒 ') + esc(s.ten) + '<small>' + fSL(s.xong) + '/' + fSL(s.tong) + '</small></button>';
+  };
+  const truoc = k > 0 ? p.steps[k - 1].ten : null;
+  view.innerHTML = head +
+    '<h3>Công đoạn</h3><div class="cds">' + p.steps.map(chip).join('') + '</div>' +
+    '<div class="row" style="margin:12px 2px 6px"><h3 style="margin:0;flex:1">Nhập ' + esc(cd) + '</h3>' +
+    '<button style="padding:6px 10px;font-size:13px" onclick="dienDu(true)">Điền đủ</button><button style="padding:6px 10px;font-size:13px" onclick="dienDu(false)">Xoá</button></div>' +
+    '<div class="card lines">' + p.lines.map(l => {
+      const d = M.done[norm(l.Ma_Dong)] || {}, t = num(l.Tong_So_Luong), x = d[cd] || 0, con = Math.max(0, t - x);
+      const xt = truoc ? (d[truoc] || 0) : null;
+      return '<div class="ln"><div class="row"><div class="grow"><b>' + esc(l.Nhan) + '</b><div class="t2">' + esc(l.Dai) + '×' + esc(l.Rong) + ' · đã ' +
+        '<span class="' + (x >= t && t > 0 ? 'cell-ok' : x > 0 ? 'cell-part' : 'cell-zero') + '">' + fSL(x) + '/' + fSL(t) + '</span>' +
+        (truoc ? ' · ' + esc(truoc) + ': <span class="' + (xt < t ? 'cell-part' : 'cell-ok') + '">' + fSL(xt) + '</span>' : '') + '</div></div>' +
+        '<input class="qty" type="number" inputmode="numeric" min="0" step="1" data-ma="' + esc(l.Ma_Dong) + '" data-con="' + con + '" placeholder="' + (con ? 'còn ' + fSL(con) : 'đủ') + '"></div></div>';
+    }).join('') + '</div>' +
+    '<label class="fld"><span>Ghi chú (không bắt buộc)</span><input id="nhGC" placeholder="vd. ca 2, máy số 3…"></label>' +
+    '<button class="pri block big" id="nhLuu" onclick="luuSanLuong(\'' + jsq(p.Ma_PSX) + '\')">💾 Lưu sản lượng ' + esc(cd) + '</button>' +
+    '<button class="block" onclick="diTab(\'quet\')">📷 Quét phiếu khác</button>';
+}
+function dienDu(du) { document.querySelectorAll('input.qty').forEach(i => { i.value = du && +i.dataset.con ? i.dataset.con : ''; }); }
+async function luuSanLuong(ma) {
+  const cd = nhapCD[ma];
+  const items = [...document.querySelectorAll('input.qty')].map(i => ({ maDong: i.dataset.ma, sl: i.value.trim() })).filter(x => x.sl !== '' && +x.sl !== 0);
+  if (!items.length) { toast('Chưa nhập số lượng nào'); return; }
+  if (items.some(x => !/^\d+$/.test(x.sl))) { toast('Số lượng phải là số nguyên dương'); return; }
+  const ghiChu = ($('nhGC') || {}).value || '';
+  const btn = $('nhLuu'); btn.disabled = true; loading(true);
+  let kt;
+  try { kt = await api('/api/sanluong', { body: { a: 'kiemTra', maPSX: ma, congDoan: cd, items } }); }
+  catch (e) { loi(e); btn.disabled = false; loading(false); return; }
+  loading(false); btn.disabled = false;
+  const ghi = async (bu, vuot) => {
+    const r = await api('/api/sanluong', { body: { a: 'ghi', maPSX: ma, congDoan: cd, items, ghiChu, xacNhanBu: bu, xacNhanVuot: vuot } });
+    toast('Đã ghi ' + fSL(r.soLuong) + ' chi tiết · ' + r.buoc + (r.tongBu ? '\nKèm nhập bù ' + fSL(r.tongBu) + ' ở công đoạn trước' : ''));
+    await taiDuLieu(true);
+  };
+  if (!kt.nhayCoc.length && !kt.vuot.length) {
+    btn.disabled = true;
+    try { await ghi(false, false); } catch (e) { loi(e); } finally { const b = $('nhLuu'); if (b) b.disabled = false; }
+    return;
+  }
+  // Cảnh báo nhảy cóc / vượt tổng → bắt buộc xác nhận
+  const theoBuoc = {}; kt.nhayCoc.forEach(x => { (theoBuoc[x.buoc] = theoBuoc[x.buoc] || []).push(x); });
+  const tongBu = kt.nhayCoc.reduce((a, x) => a + x.thieu, 0);
+  sheet({
+    title: kt.nhayCoc.length ? '⚠ Công đoạn bị nhảy cóc' : '⚠ Vượt tổng số lượng',
+    body: (kt.nhayCoc.length ? '<div class="warnbox">Ghi <b>' + esc(cd) + '</b> nhưng công đoạn trước <b>chưa nhập đủ</b>. Nếu xác nhận, hệ thống sẽ <b>nhập bù ' + fSL(tongBu) +
+      '</b> chi tiết vào các công đoạn trước (ghi chú "[Nhập bù]", tên bạn là người cập nhật).</div>' +
+      Object.keys(theoBuoc).map(b => '<h3>' + esc(b) + ' – nhập bù</h3><div class="card lines">' + theoBuoc[b].map(x =>
+        '<div class="ln row"><div class="grow">' + esc(x.nhan) + '<div class="t2">đã có ' + fSL(x.daCo) + ', cần ' + fSL(x.can) + '</div></div><b class="cell-part">+' + fSL(x.thieu) + '</b></div>').join('') + '</div>').join('') +
+      '<label class="fld chk"><input type="checkbox" id="xnBu"> Tôi xác nhận các công đoạn trên đã làm thực tế và đồng ý nhập bù</label>' : '') +
+      (kt.vuot.length ? '<h3>Vượt tổng số lượng của dòng</h3><div class="card lines">' + kt.vuot.map(x =>
+        '<div class="ln row"><div class="grow">' + esc(x.nhan) + '</div><b style="color:var(--red)">' + fSL(x.sau) + ' / ' + fSL(x.tong) + '</b></div>').join('') + '</div>' +
+        '<label class="fld chk"><input type="checkbox" id="xnVuot"> Tôi xác nhận số lượng vượt (làm thêm / bù hỏng)</label>' : ''),
+    buttons: [{ t: 'Huỷ', fn: () => true }, { t: kt.nhayCoc.length ? 'Nhập bù & lưu' : 'Xác nhận & lưu', cls: 'pri', fn: async s => {
+      const bu = s.querySelector('#xnBu'), vu = s.querySelector('#xnVuot');
+      if (bu && !bu.checked) throw new Error('Hãy đánh dấu xác nhận nhập bù');
+      if (vu && !vu.checked) throw new Error('Hãy đánh dấu xác nhận vượt số lượng');
+      await ghi(!!bu, !!vu);
+    } }]
+  });
+}
+
 /* ---------- Tôi ---------- */
 const laIOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
 const daCai = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 function vToi(view) {
   setTitle('Tài khoản');
-  view.innerHTML = '<div class="card"><div class="t1">' + esc(U.name) + '</div><div class="t2">' + esc(U.email) + '</div><div style="margin-top:6px"><span class="badge b-run">' + esc(U.roleName) + '</span></div></div>' +
+  view.innerHTML = '<div class="card"><div class="t1">' + esc(U.name) + '</div><div class="t2">' + esc(U.email) + '</div><div style="margin-top:6px"><span class="badge b-run">' + esc(U.roleName) + '</span></div>' +
+    '<div class="t2" style="margin-top:8px">Công đoạn được nhập sản lượng: <b>' + esc(U.role === 'admin' || (U.congDoan || []).includes('*') ? 'Tất cả' : (U.congDoan || []).join(', ') || 'Chưa được phân quyền') + '</b></div></div>' +
     (daCai() ? '' : '<div class="card"><div class="t1">Cài ứng dụng lên màn hình chính</div>' +
       (installEvt ? '<button class="pri block" onclick="caiDat()">📲 Cài ứng dụng</button>'
         : '<div class="t2" style="margin-top:6px">' + (laIOS ? 'Trên iPhone: mở bằng <b>Safari</b> → bấm nút <b>Chia sẻ</b> (⬆️) → <b>Thêm vào MH chính</b>.'

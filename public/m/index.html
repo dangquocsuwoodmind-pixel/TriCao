@@ -96,6 +96,23 @@
   details.pf{border:1px solid var(--line);border-radius:10px;margin:8px 0}
   details.pf>summary{padding:10px 12px;font-weight:600}
   details.pf .in{padding:0 12px 10px}
+  /* Quét mã & nhập sản lượng */
+  nav.bottom button.quet .i{background:var(--brand);color:#fff;border-radius:50%;width:38px;height:38px;display:flex;align-items:center;justify-content:center;margin-top:-16px;box-shadow:0 2px 8px rgba(0,0,0,.25);font-size:19px}
+  .scan{position:relative;background:#000;border-radius:14px;overflow:hidden;aspect-ratio:1/1;max-height:62vh;margin:0 auto}
+  .scan video{width:100%;height:100%;object-fit:cover;display:block}
+  .scan .khung{position:absolute;inset:16%;border:3px solid rgba(255,255,255,.9);border-radius:14px;box-shadow:0 0 0 2000px rgba(0,0,0,.35)}
+  .scan .scmsg{position:absolute;left:12px;right:12px;bottom:12px;background:rgba(0,0,0,.65);color:#fff;border-radius:10px;padding:8px 10px;font-size:13px;text-align:center}
+  .cds{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px}
+  .cds .cdb{display:flex;flex-direction:column;align-items:flex-start;gap:1px;min-width:96px;padding:8px 10px;border-radius:12px;font-size:13px;font-weight:600;text-align:left;white-space:nowrap;position:relative}
+  .cds .cdb small{font-weight:500;color:var(--muted);font-size:11.5px}
+  .cds .cdb .n{position:absolute;top:4px;right:7px;font-size:10px;color:var(--gray)}
+  .cds .cdb.on{background:var(--brand);border-color:var(--brand);color:#fff}.cds .cdb.on small,.cds .cdb.on .n{color:#f3e3d2}
+  .cds .cdb.xong:not(.on){background:#e3f5ea;border-color:#bfe6cd;color:var(--green)}
+  .cds .cdb:disabled{opacity:.5}
+  input.qty{width:96px;flex:none;text-align:right;font-size:18px;font-weight:700;padding:8px 10px}
+  .lines .ln .row{align-items:center}
+  button.big{padding:14px;font-size:16px;font-weight:700}
+  .fld.chk{display:flex;gap:10px;align-items:flex-start;font-weight:600}.fld.chk input{width:22px;height:22px;flex:none;margin-top:1px}
   #auth{position:fixed;inset:0;background:linear-gradient(160deg,#8a5a2b,#5e3a19);z-index:30;display:none;align-items:center;justify-content:center;padding:20px}
   #auth .box{background:#fff;border-radius:16px;padding:22px;width:100%;max-width:400px}
   #auth h2{margin:0 0 4px}
@@ -110,6 +127,7 @@
 <main id="view"></main>
 <nav class="bottom" id="nav">
   <button data-v="lsx" class="on" onclick="diTab('lsx')"><span class="i">📋</span>Lệnh SX</button>
+  <button data-v="quet" class="quet" onclick="diTab('quet')"><span class="i">📷</span>Quét nhập</button>
   <button data-v="sl" onclick="diTab('sl')"><span class="i">📈</span>Sản lượng</button>
   <button data-v="yc" onclick="diTab('yc')"><span class="i">✅</span>Duyệt<span class="cnt" id="cntYC" hidden></span></button>
   <button data-v="toi" onclick="diTab('toi')"><span class="i">👤</span>Tôi</button>
