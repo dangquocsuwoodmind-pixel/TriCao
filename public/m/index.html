@@ -63,6 +63,14 @@
   .chips{display:flex;gap:6px;overflow-x:auto;margin:10px 0;padding-bottom:2px}
   .chips button{padding:6px 12px;border-radius:999px;font-size:13px;white-space:nowrap}
   .chips button.on{background:var(--brand-soft);border-color:#d9c4ad;color:var(--brand);font-weight:700}
+  .chips.wrap{flex-wrap:wrap;overflow:visible}
+  .chips .sel,.row .sel{width:auto;flex:none;margin-left:auto;padding:6px 10px;font-size:14px;border-radius:999px}
+  .row .sel{flex:1;margin-left:0}
+  .seg{display:flex;background:#e9edf1;border-radius:10px;padding:3px;margin:12px 0 4px}
+  .seg button{flex:1;border:0;background:none;border-radius:8px;padding:8px 6px;font-weight:600;color:var(--muted)}
+  .seg button.on{background:#fff;color:var(--brand);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+  .steps.mini{margin-top:6px}.steps.mini .step{font-size:10.5px;padding:1px 5px}
+  .lines .ln.tap:active{background:#fbf8f4}
   .kpis{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
   .kpi{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
   .kpi .l{font-size:11px;color:var(--muted);text-transform:uppercase}

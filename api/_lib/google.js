@@ -71,6 +71,14 @@ export function updateValues(range, values, input = 'RAW') {
     { method: 'PUT', body: JSON.stringify({ values }) });
 }
 
+/** Ghi nhiều vùng trong 1 lượt gọi: data = [{range, values}] */
+export function batchUpdateValues(data, input = 'RAW') {
+  return call('/values:batchUpdate', { method: 'POST', body: JSON.stringify({ valueInputOption: input, data }) });
+}
+
+/** Chỉ số cột (0-based) → chữ cột A1: 0 → A, 26 → AA */
+export const colA1 = i => { let s = ''; i += 1; while (i > 0) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
+
 export function append(sheet, rows, input = 'RAW') {
   return call('/values/' + encodeURIComponent(q(sheet) + '!A1') + ':append?valueInputOption=' + input + '&insertDataOption=INSERT_ROWS',
     { method: 'POST', body: JSON.stringify({ values: rows }) });

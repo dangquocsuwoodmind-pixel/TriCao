@@ -1,5 +1,5 @@
 // Service worker ứng dụng điện thoại Trí Cao: lưu đệm giao diện, KHÔNG lưu đệm dữ liệu /api.
-const CACHE = 'tricao-m-v2';
+const CACHE = 'tricao-m-v3';
 const SHELL = ['/m/', '/m/app.js', '/shared/core.js', '/m/manifest.webmanifest', '/m/icon-192.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {

@@ -68,14 +68,22 @@ Người upload/sửa BOM và người tạo lệnh **không được tự duy�
    nếu chưa dùng → sửa tại chỗ. Cả hai trường hợp đều quay về **Chờ duyệt**.
    Quy trình công đoạn trên màn hình sửa là **11 cột CD1–CD11** (giống `Phieu_San_Xuat`), mỗi ô chọn từ danh mục công đoạn, ô không dùng để trống.
    Công đoạn lặp (cắt ván, dán biên 2 lần…) chọn lại cùng tên: màn hình tự hiện `CẮT VÁN 2`, nhưng khi lưu vẫn ghi tên gốc (`CẮT VÁN > … > CẮT VÁN`) – số chỉ được gắn khi tạo phiếu.
+4. **Dung sai Dài / Rộng** (cột `DS_Dai`, `DS_Rong` của `BOM_Chi_Tiet`, tự thêm): đọc từ file Excel nếu có cột tiêu đề chứa "D SAI"/"DUNG SAI"
+   (không ghi rõ dài/rộng thì theo cột đứng ngay trước), hoặc nhập ở màn hình Sửa BOM (`1` = ±1 mm, hoặc `+0/-1`).
+   Chi tiết sản xuất chưa có dung sai được tô vàng, danh sách sản phẩm/phiên bản báo "N CT thiếu dung sai" (chỉ cảnh báo, không chặn duyệt).
+5. **Duyệt BOM**: máy chủ kiểm tra lại nội dung phiên bản; nếu còn lỗi (thiếu kích thước, vật liệu, độ dày, công đoạn sai…) thì **ẩn nút Duyệt**,
+   hiện danh sách lỗi và yêu cầu **sửa BOM** (hoặc từ chối). Máy chủ cũng từ chối duyệt BOM còn lỗi.
 
 ### Lệnh sản xuất từ BOM
 
 1. Nhập số LSX (gợi ý `MOyymmNN-HT`), tên, ngày cấp, người cấp, hạn; chọn sản phẩm (BOM hiện hành) + số bộ → **Xem trước**.
+   Ô **🔍 Tìm sản phẩm** lọc theo mã / tên / màu / quy cách / mã BOM (không cần dấu), bấm kết quả hoặc Enter để thêm dòng.
 2. Phiếu gộp các chi tiết cùng **tên + vật liệu + độ dày + quy trình công đoạn**; mỗi sản phẩm là 1 dòng (`Nhãn = MãSP - Tên chi tiết`, `Tổng SL = SLCT × số bộ`).
    Vật liệu phiếu = `VẬT LIỆU <dày>mm`; công đoạn lặp được đánh số (`CẮT VÁN 2`); tối đa 11 công đoạn (CD1–CD11).
 3. **Xác nhận & gửi duyệt** → lưu ở `_LSX_De_Xuat`. Người có quyền `lsx_duyet` (khác người tạo) xem lại bản tính lại từ BOM và **phê duyệt** →
    ghi `LSX`, `Phieu_San_Xuat`, `Chi_Tiet_PSX`, `LSX_BOM` trong **một lần ghi nguyên tử**. Nếu BOM bị đổi sau khi đề xuất (so dấu vân tay nội dung) thì không cho duyệt.
+   Bản tính lại có lỗi (vd. chi tiết trong BOM thiếu Dài/Rộng/độ dày/vật liệu) → **ẩn nút Phê duyệt**, báo phải sửa BOM rồi lập đề xuất mới.
+   Nếu sheet `Chi_Tiet_PSX` có cột `Dung_Sai_Dai` / `Dung_Sai_Rong` thì dung sai được ghi vào đó (hệ thống không tự thêm cột vào sheet gốc).
 
 ### Biến thể (màu)
 
@@ -92,15 +100,37 @@ Bấm vào 1 sản phẩm để xem từng chi tiết đủ cho bao nhiêu bộ.
 ### In phiếu sản xuất (máy tính)
 
 Tab *Tình trạng lệnh sản xuất* → mở lệnh → nút **🖨** ở từng phiếu, **🖨 In tất cả phiếu** của lệnh, hoặc **🖨 In phiếu** trong cửa sổ chi tiết phiếu.
+**In nhiều phiếu một lần**: tích ô ☐ ở đầu lệnh (chọn mọi phiếu của lệnh) hoặc từng phiếu – có thể chọn ở nhiều lệnh – rồi bấm **🖨 In các phiếu đã chọn** trên thanh nổi.
 Bố cục theo mẫu phiếu Excel cũ, mỗi phiếu 1 trang A4 ngang:
-- Đầu phiếu: PHIẾU SẢN XUẤT · Ngày nhận phiếu / tên chi tiết · Mã phiếu.
+- Đầu phiếu: PHIẾU SẢN XUẤT · **Ngày in** (thời điểm bấm in) / tên chi tiết · Mã phiếu.
 - Bảng: # · Dài · D SAI · Rộng · D SAI · HOÀN THÀNH · SL · Vật liệu · Thớ gỗ · Nhãn · Cái/Bộ · SL PO.
-  D SAI và HOÀN THÀNH để trống để ghi tay; Thớ gỗ mặc định 1; SL PO = SL ÷ Cái/Bộ.
+  D SAI = dung sai (cột `Dung_Sai_*` của chi tiết nếu có, không thì lấy từ dòng BOM cùng tên + kích thước); HOÀN THÀNH để trống ghi tay; Thớ gỗ mặc định 1; SL PO = SL ÷ Cái/Bộ.
 - **QUY TRÌNH SẢN XUẤT**: 12 công đoạn chuẩn kèm thứ tự (công đoạn lặp in "1 . 4") và ghi chú công đoạn lấy từ BOM (nếu lệnh đã liên kết BOM).
 - **Mã QR** chứa mã phiếu. Thư viện QR (qrcode-generator 1.4.4, MIT) được nạp từ jsDelivr, có khoá phiên bản và kiểm tra toàn vẹn (SRI);
   nếu mất mạng thì phiếu vẫn in, chỉ ô QR để trống.
 
 Trang in được dựng trong khung ẩn rồi mở hộp thoại in của trình duyệt (có xem trước, chọn máy in hoặc "Lưu thành PDF").
+
+### Sắp xếp & lọc (máy tính)
+
+- Danh sách lệnh: bấm tiêu đề cột để sắp xếp (tăng → giảm → bỏ); lọc theo trạng thái, người cấp, khoảng ngày cấp, trễ hạn, ẩn hoàn thành/huỷ.
+- Phiếu trong lệnh: lọc theo tiến độ (chưa bắt đầu / đang làm dở / đã xong) và **công đoạn đang làm**; bấm tiêu đề cột để sắp xếp.
+- Các bảng khác (sản phẩm, phiên bản BOM, đề xuất lệnh, yêu cầu, tài khoản, nhật ký, bảng trong khung chi tiết): bấm tiêu đề cột để sắp xếp.
+- Báo cáo sản lượng: cột công đoạn bắt đầu bằng **CNC, CẮT VÁN, BỊ LIỆU** (hằng `CD_DAU` trong `public/shared/core.js`), sau đó theo thứ tự sheet `Cong_Doan`.
+
+### Theo dõi chi tiết trên điện thoại
+
+Mở 1 lệnh → tab **Chi tiết**: mỗi chi tiết (nhóm theo sản phẩm) hiện **đang ở công đoạn nào** (công đoạn đầu tiên chưa làm đủ), đã làm bao nhiêu,
+còn bao nhiêu chi tiết có sẵn từ công đoạn trước, và chuỗi công đoạn tô màu (xong / đang làm). Chi tiết chậm nhất đứng đầu.
+Bấm vào số đếm theo công đoạn để lọc (vd. mọi chi tiết đang kẹt ở DÁN BIÊN). Tab **Phiếu** lọc chưa xong/đã xong và sắp xếp theo tiến độ.
+Danh sách lệnh có thêm bộ lọc *Hoàn thành* và sắp xếp (mới nhất, hạn gần nhất, tiến độ…).
+
+### Bổ sung sản lượng đủ 100% (quản trị, máy tính)
+
+Tab *Tình trạng lệnh sản xuất* → **✔ Bổ sung sản lượng 100%** → nhập số lệnh (gõ `MO261002` khớp cả `MO261002-HT`; nếu đang chọn phiếu thì tự điền lệnh của các phiếu đó),
+chọn **ngày ghi** → **Xem trước** → **Ghi vào Google Sheet**. Mỗi dòng chi tiết của phiếu (trừ phiếu Huỷ) được ghi thêm phần còn thiếu ở từng công đoạn vào `Ghi_San_Luong`
+(ghi chú `[Bổ sung 100%]`, 1 lần ghi), dòng đã đủ thì bỏ qua – chạy lại không ghi trùng. Tuỳ chọn đổi trạng thái lệnh + phiếu thành *Hoàn thành*.
+Lượt bổ sung được tính vào báo cáo sản lượng của ngày ghi đã chọn.
 
 ### Quét mã & nhập sản lượng (điện thoại)
 

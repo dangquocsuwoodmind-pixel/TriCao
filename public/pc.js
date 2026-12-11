@@ -126,6 +126,9 @@ function dienBoLoc() {
   const sel = $('fTT'), cur = sel.value;
   const tts = [...new Set(M.lsx.map(l => l.Trang_Thai).filter(Boolean))];
   sel.innerHTML = '<option value="">Tất cả trạng thái</option>' + tts.map(t => '<option' + (t === cur ? ' selected' : '') + '>' + esc(t) + '</option>').join('');
+  const selN = $('fNguoi'), curN = selN.value;
+  selN.innerHTML = '<option value="">Tất cả người cấp</option>' + [...new Set(M.lsx.map(l => l.nguoi).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'vi'))
+    .map(t => '<option' + (t === curN ? ' selected' : '') + '>' + esc(t) + '</option>').join('');
   const selCD = $('slCD'), curCD = selCD.value;
   selCD.innerHTML = '<option value="">Tất cả công đoạn</option>' + TC.sapCD(M, [...new Set(M.sl.map(r => r.cd))])
     .map(c => '<option' + (c === curCD ? ' selected' : '') + '>' + esc(c) + '</option>').join('');
@@ -141,14 +144,90 @@ function chonTab(b) {
   if (b.dataset.tab === 'tabNK') taiNK();
   if (b.dataset.tab === 'tabBOM') bomTai();
   if (b.dataset.tab === 'tabLX') lxTai();
+  if (M) inCapNhatThanh();                       // thanh "in phiếu đã chọn" chỉ hiện ở tab lệnh sản xuất
 }
 
+/* ====================== Sắp xếp ====================== */
+/** So sánh 2 giá trị sắp xếp: số với số, chữ theo tiếng Việt (có số tự nhiên), ô trống luôn ở cuối. */
+function soSanh(a, b, d) {
+  const ra = a == null || a === '' || (typeof a === 'number' && isNaN(a)), rb = b == null || b === '' || (typeof b === 'number' && isNaN(b));
+  if (ra || rb) return ra && rb ? 0 : ra ? 1 : -1;
+  return (typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), 'vi', { numeric: true })) * d;
+}
+const tgNgay = s => { const d = TC.parseNgay(s); return d ? d.getTime() : NaN; };
+/** Đánh dấu cột đang sắp xếp trên tiêu đề bảng (▲ tăng / ▼ giảm) */
+function veMuiTen(thead, st) {
+  if (!thead) return;
+  thead.querySelectorAll('th[data-k]').forEach(th => { th.classList.toggle('asc', th.dataset.k === st.k && st.d > 0); th.classList.toggle('desc', th.dataset.k === st.k && st.d < 0); });
+}
+/** Bấm tiêu đề: lần 1 tăng dần, lần 2 giảm dần, lần 3 bỏ sắp xếp */
+const doiSapXep = (st, k) => { if (st.k !== k) { st.k = k; st.d = 1; } else if (st.d > 0) st.d = -1; else { st.k = null; st.d = 1; } };
+
+/* Sắp xếp chung cho các bảng có class "sx" (danh sách BOM, đề xuất, yêu cầu, tài khoản, nhật ký, bảng trong khung chi tiết):
+   bấm tiêu đề cột để sắp xếp các dòng theo nội dung ô (số / ngày dd/mm/yyyy / chữ). */
+const giaTriO = td => {
+  if (!td) return '';
+  if (td.dataset.v != null) { const n = Number(td.dataset.v); return isNaN(n) ? td.dataset.v : n; }
+  const t = td.textContent.trim();
+  const dm = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+  if (dm) return new Date(+dm[3], dm[2] - 1, +dm[1], +(dm[4] || 0), +(dm[5] || 0), +(dm[6] || 0)).getTime();
+  const sm = t.match(/^-?[\d.]+(?:,\d+)?(?=\s|%|$|\/)/);
+  if (sm) { const n = Number(sm[0].replace(/\./g, '').replace(',', '.')); if (!isNaN(n)) return n; }
+  return t.toLocaleLowerCase('vi');
+};
+document.addEventListener('click', e => {
+  const th = e.target.closest('table.sx > thead th');
+  if (!th || e.target.closest('input,select,button')) return;
+  const table = th.closest('table'), tb = table.tBodies[0]; if (!tb) return;
+  const i = [...th.parentNode.children].indexOf(th);
+  const rows = [...tb.rows];
+  if (rows.some(r => r.cells.length === 1 && r.cells[0].colSpan > 1)) return;     // dòng "không có dữ liệu"
+  const d = th.classList.contains('asc') ? -1 : 1;
+  th.parentNode.querySelectorAll('th').forEach(x => x.classList.remove('asc', 'desc'));
+  th.classList.add(d > 0 ? 'asc' : 'desc');
+  rows.map(r => [r, giaTriO(r.cells[i])]).sort((a, b) => soSanh(a[1], b[1], d)).forEach(([r]) => tb.appendChild(r));
+});
+
 /* ====================== Tab 1: Lệnh sản xuất ====================== */
+const sxL = { k: null, d: 1 };                 // sắp xếp danh sách lệnh
+const sxP = { k: null, d: 1 };                 // sắp xếp phiếu trong lệnh
+const locP = { tien: '', cd: '' };             // lọc phiếu: tiến độ (chua/dang/xong), công đoạn đang làm
+const KHOA_LSX = {
+  so: l => l.So_LSX, ten: l => l.Ten_LSX, ngay: l => tgNgay(l.Ngay_Cap_Lenh), nguoi: l => l.nguoi, han: l => tgNgay(l.Ngay_Hoan_Thanh),
+  tt: l => l.Trang_Thai, sp: l => l.sanPham.length, dongbo: l => (l.boTong ? l.boDongBo / l.boTong : NaN), phieu: l => l.psx.length, ct: l => l.soCT, pct: l => l.pct
+};
 function locLSX() {
   const q = norm($('q').value), tt = $('fTT').value, chiTre = $('fTre').checked, anHT = $('fAnHT').checked;
-  return M.lsx.filter(l => (!q || l.searchText.includes(q)) && (!tt || l.Trang_Thai === tt) && (!chiTre || l.tre) &&
-    (!anHT || (l.pct < 1 && !/HỦY|HUỶ|HOÀN THÀNH/.test(norm(l.Trang_Thai)))));
+  const nguoi = $('fNguoi').value, tu = $('fTu').value, den = $('fDen').value;
+  const kNgay = s => { const d = TC.parseNgay(s); return d ? keyNgay(d.getFullYear(), d.getMonth() + 1, d.getDate()) : ''; };
+  const ds = M.lsx.filter(l => (!q || l.searchText.includes(q)) && (!tt || l.Trang_Thai === tt) && (!chiTre || l.tre) &&
+    (!anHT || (l.pct < 1 && !/HỦY|HUỶ|HOÀN THÀNH/.test(norm(l.Trang_Thai)))) && (!nguoi || l.nguoi === nguoi) &&
+    (!tu && !den || ((n => n && (!tu || n >= tu) && (!den || n <= den))(kNgay(l.Ngay_Cap_Lenh)))));
+  if (sxL.k && KHOA_LSX[sxL.k]) { const f = KHOA_LSX[sxL.k]; return ds.map(l => [l, f(l)]).sort((a, b) => soSanh(a[1], b[1], sxL.d)).map(x => x[0]); }
+  return ds;
 }
+function sapLSX(th) { doiSapXep(sxL, th.dataset.k); ve(); }
+function xoaLocLSX() {
+  ['q', 'fTu', 'fDen'].forEach(id => { $(id).value = ''; });
+  ['fTT', 'fNguoi'].forEach(id => { $(id).value = ''; });
+  $('fTre').checked = false; $('fAnHT').checked = false; sxL.k = null; ve();
+}
+/** Công đoạn phiếu đang làm (công đoạn đầu tiên chưa đủ), "Đã xong" nếu đủ hết */
+const cdDangLam = p => (p.curIdx >= 0 && p.steps[p.curIdx] ? p.steps[p.curIdx].ten : p.steps.length ? 'Đã xong' : '');
+const KHOA_PSX = {
+  ma: p => p.Ma_PSX, vl: p => p.Vat_Lieu, nguoi: p => p.nguoi, ngay: p => tgNgay(p.Ngay_Nhan_Phieu), tt: p => p.Trang_Thai,
+  cd: p => (p.curIdx >= 0 ? p.curIdx : 99), ct: p => p.lines.length, pct: p => p.pct
+};
+/** Phiếu của 1 lệnh sau khi áp dụng ô tìm, bộ lọc phiếu và sắp xếp */
+function locPhieu(l) {
+  const q = norm($('q').value);
+  const tienOK = p => ({ xong: p.pct >= 1, chua: p.pct === 0, dang: p.pct > 0 && p.pct < 1, conlai: p.pct < 1 })[locP.tien] !== false;
+  let ps = l.psx.filter(p => (!q || l.ownText.includes(q) || p.searchText.includes(q)) && tienOK(p) && (!locP.cd || cdDangLam(p) === locP.cd));
+  if (sxP.k && KHOA_PSX[sxP.k]) { const f = KHOA_PSX[sxP.k]; ps = ps.map(p => [p, f(p)]).sort((a, b) => soSanh(a[1], b[1], sxP.d)).map(x => x[0]); }
+  return ps;
+}
+function sapPSX(k) { doiSapXep(sxP, k); ve(); }
+function locPhieuDoi(k, v) { locP[k] = v; ve(); }
 const jsq = s => esc(String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
 function nutLSX(l) {
   if (!can(U, 'de_xuat')) return '';
@@ -168,32 +247,36 @@ function ve() {
   ].map(k => '<div class="kpi ' + (k[2] || '') + '"><div class="l">' + k[0] + '</div><div class="v">' + k[1] + '</div></div>').join('');
 
   const tb = $('tbLSX');
-  if (!ds.length) { tb.innerHTML = '<tr><td colspan="13" class="empty">Không có lệnh sản xuất phù hợp.</td></tr>'; return; }
+  veMuiTen($('thLSX'), sxL);
+  $('demLSX').textContent = ds.length < M.lsx.length ? 'Đang hiện ' + ds.length + '/' + M.lsx.length + ' lệnh' : '';
+  if (!ds.length) { tb.innerHTML = '<tr><td colspan="14" class="empty">Không có lệnh sản xuất phù hợp.</td></tr>'; inCapNhatThanh(); return; }
   const q = norm($('q').value);
   const choXoa = new Set(M.choDuyet.map(r => norm(r.Doi_Tuong)));
   tb.innerHTML = ds.map(l => {
     const open = moLSX.has(l.So_LSX) || (q && !l.ownText.includes(q) && l.psx.some(p => p.searchText.includes(q)));
     let h = '<tr class="lsx' + (open ? ' open' : '') + '" onclick="toggleLSX(\'' + jsq(l.So_LSX) + '\')">' +
+      '<td class="chon" onclick="event.stopPropagation()">' + (l.psx.length ? '<input type="checkbox" title="Chọn mọi phiếu của lệnh để in" data-chon-lenh="' + esc(l.So_LSX) + '" onchange="inChonLenh(\'' + jsq(l.So_LSX) + '\',this.checked)">' : '') + '</td>' +
       '<td><span class="caret">▶</span></td><td><b>' + esc(l.So_LSX) + '</b></td><td class="wrap">' + esc(l.Ten_LSX) + '</td>' +
       '<td>' + esc(l.Ngay_Cap_Lenh) + '</td><td>' + esc(l.nguoi) + '</td><td>' + esc(l.Ngay_Hoan_Thanh) + '</td>' +
       '<td>' + badge(l.Trang_Thai) + (l.tre ? '<span class="badge b-late">Trễ hạn</span>' : '') +
       (choXoa.has(norm(l.So_LSX)) ? '<span class="badge b-hold" style="margin-left:4px">Có YC chờ duyệt</span>' : '') + '</td>' +
       '<td>' + l.sanPham.length + '</td><td>' + (l.boTong ? '<b>' + fSL(l.boDongBo) + '</b> / ' + fSL(l.boTong) + ' bộ' : '–') + '</td>' +
       '<td>' + l.psx.length + '</td><td>' + l.soCT + '</td><td>' + bar(l.pct) + '</td><td class="act">' + nutLSX(l) + '</td></tr>';
-    if (open) h += '<tr class="sub"><td colspan="13">' + bangSanPham(l) + bangPhieu(l) + '</td></tr>';
+    if (open) h += '<tr class="sub"><td colspan="14">' + bangSanPham(l) + bangPhieu(l) + '</td></tr>';
     return h;
   }).join('');
+  inCapNhatThanh();
 }
 /** Sản phẩm trong lệnh: số bộ đặt, phiên bản BOM, số bộ đã đồng bộ (đủ mọi chi tiết qua công đoạn cuối). */
 function bangSanPham(l) {
   if (!l.sanPham.length) return '';
   return '<h3 style="margin-top:0">Sản phẩm trong lệnh (' + l.sanPham.length + ') · đồng bộ ' + fSL(l.boDongBo) + ' / ' + fSL(l.boTong) + ' bộ</h3>' +
-    '<div class="scroll" style="margin-bottom:12px"><table><thead><tr><th>Mã SP</th><th>Tên sản phẩm</th><th>BOM / biến thể</th><th class="r">Số lượng (bộ)</th>' +
+    '<div class="scroll" style="margin-bottom:12px"><table class="sx"><thead><tr><th>Mã SP</th><th>Tên sản phẩm</th><th>BOM / biến thể</th><th class="r">Số lượng (bộ)</th>' +
     '<th class="r">Dòng chi tiết</th><th>Đã đồng bộ</th><th>Chi tiết chậm nhất</th></tr></thead><tbody>' +
     l.sanPham.map(s => '<tr class="clk" onclick="moSanPhamLenh(\'' + jsq(l.So_LSX) + '\',\'' + jsq(s.maSP) + '\')"><td><b>' + esc(s.maSP) + '</b></td><td>' + esc(s.tenSP) + '</td>' +
       '<td>' + (s.maBOM ? esc(s.maBOM) + (s.bienThe ? ' <span class="badge b-run">' + esc(s.bienThe) + '</span>' : '') : '<span class="muted">Chưa liên kết</span>') + '</td>' +
       '<td class="r"><b>' + fSL(s.sl) + '</b></td><td class="r">' + s.dong.length + '</td>' +
-      '<td><div style="display:flex;gap:8px;align-items:center"><b>' + fSL(s.dongBo) + '</b>/' + fSL(s.sl) + ' bộ' + bar(s.pct) + '</div></td>' +
+      '<td data-v="' + s.pct + '"><div style="display:flex;gap:8px;align-items:center"><b>' + fSL(s.dongBo) + '</b>/' + fSL(s.sl) + ' bộ' + bar(s.pct) + '</div></td>' +
       '<td class="wrap"><small>' + (s.nhat && s.dongBo < s.sl ? esc(s.nhat.p.Ma_PSX.replace(l.So_LSX + '-', '') + ' · ' + s.nhat.ten) + ' – ' + fSL(s.nhat.xong) + '/' + fSL(s.nhat.tong) +
         ' (' + esc(s.nhat.cuoi || 'chưa có công đoạn') + ')' : (s.dongBo >= s.sl && s.sl ? '✔ Đủ bộ' : '')) + '</small></td></tr>').join('') +
     '</tbody></table></div>';
@@ -205,24 +288,38 @@ function moSanPhamLenh(so, maSP) {
   $('drSub').textContent = 'Đã đồng bộ ' + fSL(s.dongBo) + '/' + fSL(s.sl) + ' bộ · ' + s.dong.length + ' dòng chi tiết' + (s.maBOM ? ' · BOM ' + s.maBOM + (s.bienThe ? ' (' + s.bienThe + ')' : '') : '');
   const ds = s.dong.slice().sort((a, b) => a.bo - b.bo || a.p.Ma_PSX.localeCompare(b.p.Ma_PSX));
   moDrawer('<p class="note">Một bộ sản phẩm được tính là <b>đồng bộ</b> khi mọi chi tiết của nó đã xong ở công đoạn cuối của phiếu (thường là Kho thành phẩm). ' +
-    'Số bộ đồng bộ = chi tiết có số bộ ít nhất.</p><div class="card"><div class="scroll"><table><thead><tr><th>Phiếu</th><th>Mã dòng</th><th>Chi tiết</th><th>Vật liệu</th>' +
-    '<th class="r">SL/bộ</th><th class="r">Tổng SL</th><th>Công đoạn cuối</th><th class="r">Đã xong</th><th class="r">Đủ cho (bộ)</th></tr></thead><tbody>' +
-    ds.map(d => '<tr class="clk" onclick="moPhieu(event,\'' + jsq(d.p.Ma_PSX) + '\')"><td>' + esc(d.p.Ma_PSX) + '</td><td>' + esc(d.ln.Ma_Dong) + '</td><td class="wrap">' + esc(d.ten) + '</td>' +
-      '<td>' + esc(d.p.Vat_Lieu) + '</td><td class="r">' + fSL(d.sl1) + '</td><td class="r">' + fSL(d.tong) + '</td><td>' + esc(d.cuoi || '—') + '</td>' +
+    'Số bộ đồng bộ = chi tiết có số bộ ít nhất. Cột <b>Đang ở công đoạn</b> = công đoạn đầu tiên của chi tiết chưa làm đủ số lượng.</p><div class="card"><div class="scroll"><table class="sx"><thead><tr><th>Phiếu</th><th>Mã dòng</th><th>Chi tiết</th><th>Vật liệu</th>' +
+    '<th class="r">SL/bộ</th><th class="r">Tổng SL</th><th>Đang ở công đoạn</th><th>Công đoạn cuối</th><th class="r">Đã xong</th><th class="r">Đủ cho (bộ)</th></tr></thead><tbody>' +
+    ds.map(d => { const td = TC.tienDoDong(M, d.p, d.ln); return '<tr class="clk" onclick="moPhieu(event,\'' + jsq(d.p.Ma_PSX) + '\')"><td>' + esc(d.p.Ma_PSX) + '</td><td>' + esc(d.ln.Ma_Dong) + '</td><td class="wrap">' + esc(d.ten) + '</td>' +
+      '<td>' + esc(d.p.Vat_Lieu) + '</td><td class="r">' + fSL(d.sl1) + '</td><td class="r">' + fSL(d.tong) + '</td>' +
+      '<td data-v="' + (td.xong ? 99 : td.soXong) + '">' + (td.xong ? '<span class="badge b-done">✔ Xong</span>' : td.buoc ? '<span class="step cur">' + esc(td.buoc.ten) + '</span> <small class="muted">' + fSL(td.buoc.x) + '/' + fSL(td.buoc.t) + '</small>' : '—') + '</td>' +
+      '<td>' + esc(d.cuoi || '—') + '</td>' +
       '<td class="r ' + (d.xong >= d.tong && d.tong ? 'cell-ok' : d.xong ? 'cell-part' : 'cell-zero') + '">' + fSL(d.xong) + '</td>' +
-      '<td class="r"><b' + (d.bo === s.dongBo && s.dongBo < s.sl ? ' style="color:var(--red)"' : '') + '>' + fSL(d.bo) + '</b></td></tr>').join('') +
+      '<td class="r"><b' + (d.bo === s.dongBo && s.dongBo < s.sl ? ' style="color:var(--red)"' : '') + '>' + fSL(d.bo) + '</b></td></tr>'; }).join('') +
     '</tbody></table></div></div>');
 }
 function bangPhieu(l) {
   if (!l.psx.length) return '<div class="muted">Lệnh này chưa có phiếu sản xuất.</div>';
-  const q = norm($('q').value);
-  const ps = l.psx.filter(p => !q || l.ownText.includes(q) || p.searchText.includes(q));
+  const ps = locPhieu(l);
   const dx = can(U, 'de_xuat');
-  return '<div style="display:flex;align-items:center;gap:10px;margin-bottom:6px"><h3 style="margin:0;flex:1">Phiếu sản xuất (' + l.psx.length + ')</h3>' +
+  const cds = [...new Set(l.psx.map(cdDangLam).filter(Boolean).concat(locP.cd ? [locP.cd] : []))];
+  const th = (k, t) => '<th data-k="' + k + '" class="srt' + (sxP.k === k ? (sxP.d > 0 ? ' asc' : ' desc') : '') + '" onclick="event.stopPropagation();sapPSX(\'' + k + '\')">' + t + '</th>';
+  const nChon = ps.filter(p => inChon.has(norm(p.Ma_PSX))).length;
+  return '<div class="phieu-bar"><h3 style="margin:0;flex:1">Phiếu sản xuất (' + (ps.length < l.psx.length ? ps.length + '/' : '') + l.psx.length + ')</h3>' +
+    '<select onchange="locPhieuDoi(\'tien\',this.value)" title="Lọc theo tiến độ">' +
+    [['', 'Mọi tiến độ'], ['conlai', 'Chưa hoàn thành'], ['chua', 'Chưa bắt đầu'], ['dang', 'Đang làm dở'], ['xong', 'Đã hoàn thành']]
+      .map(o => '<option value="' + o[0] + '"' + (locP.tien === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select>' +
+    '<select onchange="locPhieuDoi(\'cd\',this.value)" title="Lọc theo công đoạn phiếu đang làm"><option value="">Mọi công đoạn đang làm</option>' +
+    TC.sapCD(M, cds).map(c => '<option' + (locP.cd === c ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select>' +
     '<button class="sm" onclick="event.stopPropagation();inLenh(\'' + jsq(l.So_LSX) + '\')">🖨 In tất cả phiếu</button></div>' +
-    '<div class="scroll"><table><thead><tr><th>Mã phiếu</th><th>Vật liệu</th><th>Người thực hiện</th><th>Ngày nhận</th>' +
-    '<th>Trạng thái</th><th>Công đoạn</th><th>Chi tiết</th><th>Tiến độ</th><th></th></tr></thead><tbody>' +
-    ps.map(p => '<tr class="psx" onclick="moPhieu(event,\'' + jsq(p.Ma_PSX) + '\')">' +
+    '<div class="scroll"><table><thead><tr><th class="chon"><input type="checkbox" title="Chọn các phiếu đang hiện để in"' + (ps.length && nChon === ps.length ? ' checked' : '') +
+    ' onclick="event.stopPropagation()" onchange="inChonLenh(\'' + jsq(l.So_LSX) + '\',this.checked)"></th>' +
+    th('ma', 'Mã phiếu') + th('vl', 'Vật liệu') + th('nguoi', 'Người thực hiện') + th('ngay', 'Ngày nhận') +
+    th('tt', 'Trạng thái') + th('cd', 'Công đoạn') + th('ct', 'Chi tiết') + th('pct', 'Tiến độ') + '<th></th></tr></thead><tbody>' +
+    (ps.length ? '' : '<tr><td colspan="10" class="empty">Không có phiếu phù hợp bộ lọc.</td></tr>') +
+    ps.map(p => '<tr class="psx' + (inChon.has(norm(p.Ma_PSX)) ? ' chon' : '') + '" onclick="moPhieu(event,\'' + jsq(p.Ma_PSX) + '\')">' +
+      '<td class="chon" onclick="event.stopPropagation()"><input type="checkbox" data-chon-psx="' + esc(p.Ma_PSX) + '"' + (inChon.has(norm(p.Ma_PSX)) ? ' checked' : '') +
+      ' onchange="inChonPhieu(\'' + jsq(p.Ma_PSX) + '\',this.checked);this.closest(\'tr\').classList.toggle(\'chon\',this.checked)"></td>' +
       '<td><b>' + esc(p.Ma_PSX) + '</b></td><td class="wrap">' + esc(p.Vat_Lieu) + '</td><td>' + esc(p.nguoi) + '</td>' +
       '<td>' + esc(p.Ngay_Nhan_Phieu) + '</td><td>' + badge(p.Trang_Thai) + '</td><td>' + stepChips(p) + '</td>' +
       '<td>' + p.lines.length + '</td><td>' + bar(p.pct) + '</td><td class="act">' +
@@ -302,7 +399,7 @@ function moNgay(n, cd) {
   $('drTitle').textContent = (cd ? cd + ' – ' : '') + 'Sản lượng ngày ' + hienNgay(n) + ' (' + thuCua(n) + ')';
   $('drSub').textContent = fSL(q) + ' chi tiết · ' + fM3(m3) + ' m³ · ' + ds.length + ' lượt ghi';
   let h = '<div class="meta">' + TC.sapCD(M, Object.keys(theoCD)).map(c => '<div><b>' + esc(c) + '</b>' + fSL(theoCD[c].q) + ' chi tiết · ' + fM3(theoCD[c].m3) + ' m³</div>').join('') + '</div>';
-  h += '<div class="card"><div class="scroll"><table><thead><tr><th>Giờ</th><th>Công đoạn</th><th>Lệnh SX</th><th>Mã dòng</th><th>Nhãn</th><th>Vật liệu</th>' +
+  h += '<div class="card"><div class="scroll"><table class="sx"><thead><tr><th>Giờ</th><th>Công đoạn</th><th>Lệnh SX</th><th>Mã dòng</th><th>Nhãn</th><th>Vật liệu</th>' +
     '<th class="r">D × R × Dày (mm)</th><th class="r">Số lượng</th><th class="r">m³</th><th>Người cập nhật</th><th>Ghi chú</th></tr></thead><tbody>' +
     ds.map(r => '<tr><td>' + gioGhi(r.g.Thoi_Gian) + '</td><td>' + esc(r.cdGoc) + '</td><td>' + esc(r.lsx) + '</td><td>' + esc(r.g.Ma_Dong) + '</td>' +
       '<td class="wrap">' + esc(r.dong ? r.dong.Nhan : '') + '</td><td>' + esc(r.p ? r.p.Vat_Lieu : '') + '</td>' +
@@ -343,7 +440,7 @@ function moPhieu(ev, ma) {
     '</tbody></table></div></div>';
   const logs = p.lines.flatMap(l => M.logTheoDong[norm(l.Ma_Dong)] || []);
   h += '<h3>Lịch sử ghi sản lượng (' + logs.length + ')</h3>';
-  h += logs.length ? '<div class="card"><div class="scroll"><table><thead><tr><th>Thời gian</th><th>Mã dòng</th><th>Công đoạn</th><th>Số lượng</th><th>Người cập nhật</th><th>Ghi chú</th></tr></thead><tbody>' +
+  h += logs.length ? '<div class="card"><div class="scroll"><table class="sx"><thead><tr><th>Thời gian</th><th>Mã dòng</th><th>Công đoạn</th><th>Số lượng</th><th>Người cập nhật</th><th>Ghi chú</th></tr></thead><tbody>' +
     logs.slice().reverse().map(g => '<tr><td>' + esc(g.Thoi_Gian) + '</td><td>' + esc(g.Ma_Dong) + '</td><td>' + esc(g.Cong_Doan) + '</td><td><b>' + esc(g.So_Luong) + '</b></td>' +
       '<td>' + esc(M.tenNguoi[norm(g.Nguoi_Cap_Nhat)] || g.Nguoi_Cap_Nhat) + '</td><td class="wrap">' + esc(g.Ghi_Chu) + '</td></tr>').join('') +
     '</tbody></table></div></div>' : '<div class="muted">Chưa có ghi nhận sản lượng nào cho phiếu này.</div>';
@@ -455,7 +552,7 @@ function veYC() {
   const ds = YC.filter(r => locYCv === 'all' || (locYCv === 'cho' ? r.trangThai === 'CHO_DUYET' : r.nguoiDeXuat === U.email));
   const el = $('dsYC');
   if (!ds.length) { el.innerHTML = '<div class="empty">' + (locYCv === 'cho' ? 'Không có yêu cầu nào đang chờ duyệt.' : 'Chưa có yêu cầu.') + '</div>'; return; }
-  el.innerHTML = '<table><thead><tr><th>Mã YC</th><th>Loại</th><th>Đối tượng</th><th>Nội dung</th><th>Lý do</th><th>Người đề xuất</th><th>Thời gian</th><th>Trạng thái</th><th>Người duyệt</th><th>Ghi chú duyệt</th><th></th></tr></thead><tbody>' +
+  el.innerHTML = '<table class="sx"><thead><tr><th>Mã YC</th><th>Loại</th><th>Đối tượng</th><th>Nội dung</th><th>Lý do</th><th>Người đề xuất</th><th>Thời gian</th><th>Trạng thái</th><th>Người duyệt</th><th>Ghi chú duyệt</th><th></th></tr></thead><tbody>' +
     ds.map(r => '<tr class="clk" onclick="xemYC(\'' + r.id + '\')"><td>' + esc(r.id) + '</td><td><b>' + esc(r.loaiTen) + '</b></td><td>' + esc(r.doiTuong) + '</td>' +
       '<td class="wrap">' + esc(r.tomTat) + '</td><td class="wrap">' + esc(r.lyDo) + '</td><td>' + esc(tenNg(r.nguoiDeXuat)) + '</td><td>' + esc(r.tgDeXuat) + '</td>' +
       '<td>' + badgeYC(r.trangThai) + '</td><td>' + esc(tenNg(r.nguoiDuyet)) + (r.tgDuyet ? '<br><small class="muted">' + esc(r.tgDuyet) + '</small>' : '') + '</td>' +
@@ -534,7 +631,7 @@ async function taiTK() {
   try { TK = await api('/api/accounts'); veTK(); } catch (e) { loi(e); }
 }
 function veTK() {
-  $('dsTK').innerHTML = '<table><thead><tr><th>Email</th><th>Họ tên</th><th>Vai trò</th><th>Nền tảng</th><th>Quyền BOM / lệnh SX</th><th>Nhập sản lượng công đoạn</th><th>Trạng thái</th><th>Ngày tạo</th><th></th></tr></thead><tbody>' +
+  $('dsTK').innerHTML = '<table class="sx"><thead><tr><th>Email</th><th>Họ tên</th><th>Vai trò</th><th>Nền tảng</th><th>Quyền BOM / lệnh SX</th><th>Nhập sản lượng công đoạn</th><th>Trạng thái</th><th>Ngày tạo</th><th></th></tr></thead><tbody>' +
     TK.list.map((a, i) => '<tr><td>' + esc(a.email) + '</td><td>' + esc(a.name) + '</td><td>' + esc(a.roleName) + '</td><td>' + esc(TK.platforms[a.platform] || a.platform) + '</td>' +
       '<td class="wrap"><small>' + (a.role === 'admin' ? 'Tất cả (quản trị)' : esc((a.perms || []).map(p => TK.perms[p] || p).join(', ') || '—')) + '</small></td>' +
       '<td class="wrap"><small>' + (a.role === 'admin' || (a.congDoan || []).includes('*') ? 'Tất cả' : esc((a.congDoan || []).join(', ') || '—')) + '</small></td>' +
@@ -587,11 +684,57 @@ function suaTK(i) {
 async function taiNK() {
   try {
     const r = await api('/api/accounts?a=log');
-    $('dsNK').innerHTML = r.list.length ? '<table><thead><tr><th>Thời gian</th><th>Người</th><th>Nền tảng</th><th>Hành động</th><th>Đối tượng</th><th>Chi tiết</th></tr></thead><tbody>' +
+    $('dsNK').innerHTML = r.list.length ? '<table class="sx"><thead><tr><th>Thời gian</th><th>Người</th><th>Nền tảng</th><th>Hành động</th><th>Đối tượng</th><th>Chi tiết</th></tr></thead><tbody>' +
       r.list.map(x => '<tr><td>' + esc(x.Thoi_Gian) + '</td><td>' + esc(tenNg(x.Nguoi)) + '</td><td>' + esc(x.Nen_Tang === 'm' ? 'Điện thoại' : x.Nen_Tang === 'pc' ? 'Máy tính' : x.Nen_Tang) + '</td>' +
         '<td>' + esc(x.Hanh_Dong) + '</td><td>' + esc(x.Doi_Tuong) + '</td><td class="wrap"><small>' + esc(x.Chi_Tiet) + '</small></td></tr>').join('') + '</tbody></table>'
       : '<div class="empty">Chưa có nhật ký.</div>';
   } catch (e) { loi(e); }
+}
+
+/* ====================== Quản trị: bổ sung sản lượng cho lệnh đạt 100% ====================== */
+function hoanTatLenh() {
+  const tuChon = [...new Set(M.psx.filter(p => inChon.has(norm(p.Ma_PSX))).map(p => p.Lenh_SX))];
+  const homNay = (d => keyNgay(d.getFullYear(), d.getMonth() + 1, d.getDate()))(new Date());
+  let daXem = null;
+  const doc = m => ({ lenh: m.querySelector('#htLenh').value, ngay: m.querySelector('#htNgay').value, doiTrangThai: m.querySelector('#htTT').checked, ghiChu: m.querySelector('#htGC').value });
+  modal({
+    title: 'Bổ sung sản lượng cho lệnh đạt 100%', wide: true,
+    body: '<div class="infobox">Với mỗi lệnh: mọi dòng chi tiết của các phiếu (trừ phiếu Huỷ) được ghi <b>bổ sung phần còn thiếu ở từng công đoạn</b> vào sheet <code>Ghi_San_Luong</code> ' +
+      '(ghi chú <code>[Bổ sung 100%]</code>, người cập nhật là bạn) để tiến độ đạt 100%. Dòng nào đã đủ thì không ghi thêm. Bấm <b>Xem trước</b> để kiểm tra trước khi ghi.<br>' +
+      'Lượt bổ sung được tính vào báo cáo sản lượng của <b>ngày ghi</b> bên dưới. Có thể xoá lại bằng cách lọc ghi chú <code>[Bổ sung 100%]</code> trong sheet.</div>' +
+      '<div class="form"><label class="full">Số lệnh (cách nhau bằng dấu phẩy / xuống dòng; gõ "MO261002" sẽ khớp cả "MO261002-HT")' +
+      '<textarea id="htLenh" rows="3" placeholder="vd. MO261002, MO261003, MO261004">' + esc(tuChon.join(', ')) + '</textarea></label>' +
+      '<label>Ngày ghi sản lượng<input type="date" id="htNgay" value="' + homNay + '" max="' + homNay + '"></label>' +
+      '<label>Ghi chú thêm (không bắt buộc)<input id="htGC" placeholder="vd. Nhập bổ sung số liệu tháng 10"></label>' +
+      '<label class="full" style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="htTT"> Đổi trạng thái lệnh và các phiếu thành <b>Hoàn thành</b></label></div>' +
+      '<div id="htKQ"></div>',
+    buttons: [
+      { t: '👁 Xem trước', fn: async m => {
+        const inp = doc(m), r = await api('/api/sanluong', { body: { a: 'hoanTat', dryRun: true, ...inp } });
+        daXem = JSON.stringify(inp);
+        m.querySelector('#htKQ').innerHTML = (r.khongThay.length ? '<div class="warnbox">Không tìm thấy lệnh: <b>' + esc(r.khongThay.join(', ')) + '</b></div>' : '') +
+          '<section class="kpis" style="margin-top:10px"><div class="kpi"><div class="l">Lệnh</div><div class="v">' + r.tong.lenh + '</div></div>' +
+          '<div class="kpi"><div class="l">Lượt ghi bổ sung</div><div class="v">' + fSL(r.tong.luot) + '</div></div>' +
+          '<div class="kpi"><div class="l">Tổng số chi tiết</div><div class="v">' + fSL(r.tong.soLuong) + '</div></div>' +
+          '<div class="kpi"><div class="l">Dòng đổi trạng thái</div><div class="v">' + r.tong.trangThai + '</div></div></section>' +
+          '<div class="scroll"><table class="sx"><thead><tr><th>Lệnh</th><th>Tên lệnh</th><th>Trạng thái</th><th class="r">Phiếu</th><th class="r">Dòng CT</th><th class="r">Dòng đã đủ</th>' +
+          '<th class="r">Lượt ghi</th><th class="r">Số chi tiết bổ sung</th><th>Theo công đoạn</th></tr></thead><tbody>' +
+          r.lenh.map(x => '<tr><td><b>' + esc(x.so) + '</b></td><td class="wrap">' + esc(x.ten) + '</td><td>' + badge(x.trangThai) + (x.boQua ? ' <span class="badge b-late">' + esc(x.boQua) + '</span>' : '') + '</td>' +
+            '<td class="r">' + x.phieu + (x.phieuHuy ? ' <small class="muted">(+' + x.phieuHuy + ' huỷ)</small>' : '') + '</td><td class="r">' + x.dong + '</td><td class="r">' + x.daDu + '</td>' +
+            '<td class="r">' + fSL(x.luot) + '</td><td class="r"><b>' + fSL(x.soLuong) + '</b></td>' +
+            '<td class="wrap"><small>' + esc(TC.sapCD(M, Object.keys(x.theoCD)).map(c => c + ': ' + fSL(x.theoCD[c])).join(' · ') || (x.boQua ? '' : '✔ Đã đủ 100%')) + '</small></td></tr>').join('') +
+          '</tbody></table></div><p class="muted">Thời gian ghi: ' + esc(r.thoiGian) + '</p>';
+        return false;
+      } },
+      { t: 'Ghi vào Google Sheet', cls: 'pri', fn: async m => {
+        const inp = doc(m);
+        if (daXem !== JSON.stringify(inp)) throw new Error('Hãy bấm "Xem trước" (thông tin đã thay đổi kể từ lần xem trước)');
+        const r = await api('/api/sanluong', { body: { a: 'hoanTat', ...inp } });
+        toast('Đã ghi ' + fSL(r.tong.luot) + ' lượt bổ sung (' + fSL(r.tong.soLuong) + ' chi tiết) cho ' + r.tong.lenh + ' lệnh');
+        taiDuLieu(true);
+      } }
+    ]
+  });
 }
 
 khoiDong();

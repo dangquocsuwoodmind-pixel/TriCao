@@ -13,10 +13,18 @@ import { handler, body, needMethod, HttpError, nowVN } from './_lib/http.js';
 import { requirePC, hasPerm, log, norm, PERMS } from './_lib/store.js';
 import {
   loadDB, cleanLines, hashLines, writeNewVersion, overwriteVersion, updateVersions, saveProduct, maBOM, cleanBT,
-  planImport, writeImport, BUOC_CHUAN, TT_BOM, MAX_CD
+  planImport, writeImport, checkVersion, thieuDungSai, BUOC_CHUAN, TT_BOM, MAX_CD
 } from './_lib/bom.js';
 
-const pubVersion = (DB, v) => ({ ...v, _r: undefined, ttTen: TT_BOM[v.tt] || v.tt, dungTrong: DB.usage[norm(v.ma)] || [] });
+/** Phiên bản chờ duyệt / hiện hành kèm kết quả kiểm tra: loi = số lỗi (phải sửa BOM, không được duyệt), thieuDS = số chi tiết chưa có dung sai. */
+const pubVersion = (DB, v) => {
+  const o = { ...v, _r: undefined, ttTen: TT_BOM[v.tt] || v.tt, dungTrong: DB.usage[norm(v.ma)] || [] };
+  if (v.tt === 'CHO_DUYET' || v.tt === 'DA_DUYET') {
+    o.loi = v.tt === 'CHO_DUYET' ? checkVersion(DB, v.ma).errors.length : 0;
+    o.thieuDS = DB.linesOf(v.ma).filter(thieuDungSai).length;
+  }
+  return o;
+};
 const fail = (errors, warnings) => new HttpError(400, 'BOM có lỗi:\n- ' + errors.slice(0, 25).join('\n- ') + (errors.length > 25 ? `\n… và ${errors.length - 25} lỗi khác` : ''), { errors, warnings });
 
 export default handler(async (req) => {
@@ -26,7 +34,7 @@ export default handler(async (req) => {
     if (req.query.a === 'lines') {
       const v = DB.vByMa[norm(req.query.ma)];
       if (!v) throw new HttpError(404, 'Không tìm thấy phiên bản ' + req.query.ma);
-      return { ok: true, version: pubVersion(DB, v), lines: DB.linesOf(v.ma) };
+      return { ok: true, version: pubVersion(DB, v), lines: DB.linesOf(v.ma), check: checkVersion(DB, v.ma) };
     }
     const steps = [...new Set([...BUOC_CHUAN, ...Object.values(DB.idx)])];
     return {
@@ -91,8 +99,8 @@ export default handler(async (req) => {
     const h = hashLines(lines);
     const ghiChu = b.ghiChu == null ? v.ghiChu : String(b.ghiChu).slice(0, 500);
     // Không có gì đổi (bỏ qua ghi chú công đoạn thì so nội dung + ghi chú từng dòng)
-    const sameContent = h === v.hash && JSON.stringify(lines.map(l => [l.maCum, l.maPK, l.maPL, l.ghiChu])) ===
-      JSON.stringify(DB.linesOf(v.ma).map(l => [l.maCum, l.maPK, l.maPL, l.ghiChu]));
+    const phu = l => [l.maCum, l.maPK, l.maPL, l.ghiChu, l.dsDai || '', l.dsRong || ''];
+    const sameContent = h === v.hash && JSON.stringify(lines.map(phu)) === JSON.stringify(DB.linesOf(v.ma).map(phu));
     if (sameContent && ghiChu === v.ghiChu && !variantCopy) errors.unshift('Nội dung BOM không thay đổi');
     const newPB = DB.versionsOf(v.maSP).reduce((a, x) => Math.max(a, x.pb), 0) + 1;
     const mode = used.length ? 'new' : 'inplace';
@@ -142,6 +150,8 @@ export default handler(async (req) => {
       return { ok: true };
     }
     if (hashLines(DB.linesOf(v.ma)) !== v.hash) throw new HttpError(409, 'Dữ liệu dòng BOM trên sheet không khớp với phiên bản – kiểm tra lại sheet BOM_Chi_Tiet');
+    const ck = checkVersion(DB, v.ma);
+    if (ck.errors.length) throw new HttpError(409, `BOM có ${ck.errors.length} lỗi – phải sửa BOM trước khi duyệt:\n- ` + ck.errors.slice(0, 15).join('\n- '), { errors: ck.errors });
     // Phiên bản mới được duyệt thành hiện hành; các bản đã duyệt cũ hơn chuyển sang "Đã thay thế"
     const older = DB.versionsOf(v.maSP, v.bt).filter(x => x.ma !== v.ma && x.tt === 'DA_DUYET' && x.pb < v.pb)
       .map(x => ({ ...x, tt: 'THAY_THE', ghiChuDuyet: (x.ghiChuDuyet ? x.ghiChuDuyet + ' | ' : '') + 'Thay thế bởi ' + v.ma + ' lúc ' + t }));

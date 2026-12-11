@@ -3,7 +3,7 @@
 const { api, esc, num, norm, fSL, fM3, pad, keyNgay, hienNgay, thuCua, gioGhi, badge, bar, can, badgeYC } = TC;
 const $ = id => document.getElementById(id);
 let U = null, M = null, F = null, YC = [], dataAt = 0;
-const st = { q: '', loc: 'chay', ycLoc: 'cho', slNgay: '' };
+const st = { q: '', loc: 'chay', ycLoc: 'cho', slNgay: '', sx: 'moi', lsxTab: 'ct', ctLoc: 'chua', ctCD: '', pLoc: '', pSx: '' };
 let installEvt = null;
 
 /* ---------- Khung ---------- */
@@ -101,12 +101,19 @@ function vDanhSach(view) {
   setTitle('Lệnh sản xuất');
   const q = norm(st.q);
   const ds = M.lsx.filter(l => (!q || l.searchText.includes(q)) &&
-    (st.loc === 'all' || (st.loc === 'tre' ? l.tre : l.pct < 1 && !/HỦY|HUỶ|HOÀN THÀNH/.test(norm(l.Trang_Thai))))).slice().reverse();
+    (st.loc === 'all' || (st.loc === 'xong' ? l.pct >= 1 || /HOÀN THÀNH/.test(norm(l.Trang_Thai)) : st.loc === 'tre' ? l.tre : l.pct < 1 && !/HỦY|HUỶ|HOÀN THÀNH/.test(norm(l.Trang_Thai))))).slice().reverse();
+  const tg = s => { const d = TC.parseNgay(s); return d ? d.getTime() : Infinity; };
+  const SX = { moi: null, cu: (a, b) => M.lsx.indexOf(a) - M.lsx.indexOf(b), han: (a, b) => tg(a.Ngay_Hoan_Thanh) - tg(b.Ngay_Hoan_Thanh),
+    tien: (a, b) => a.pct - b.pct, tienGiam: (a, b) => b.pct - a.pct, so: (a, b) => String(a.So_LSX).localeCompare(String(b.So_LSX), 'vi', { numeric: true }) };
+  if (SX[st.sx]) ds.sort(SX[st.sx]);
   const allP = ds.flatMap(l => l.psx);
   view.innerHTML =
-    '<input id="q" type="search" placeholder="Tìm lệnh, phiếu, vật liệu, nhãn…" value="' + esc(st.q) + '">' +
-    '<div class="chips">' + [['chay', 'Đang thực hiện'], ['tre', 'Trễ hạn'], ['all', 'Tất cả']].map(c =>
+    '<input id="q" type="search" placeholder="Tìm lệnh, sản phẩm, phiếu, vật liệu, nhãn…" value="' + esc(st.q) + '">' +
+    '<div class="chips">' + [['chay', 'Đang thực hiện'], ['tre', 'Trễ hạn'], ['xong', 'Hoàn thành'], ['all', 'Tất cả']].map(c =>
       '<button class="' + (st.loc === c[0] ? 'on' : '') + '" onclick="st.loc=\'' + c[0] + '\';render()">' + c[1] + '</button>').join('') + '</div>' +
+    '<div class="row" style="margin-bottom:10px"><span class="t2">Sắp xếp</span><select class="sel" onchange="st.sx=this.value;render()">' +
+    [['moi', 'Mới nhất trước'], ['cu', 'Cũ nhất trước'], ['han', 'Hạn hoàn thành gần nhất'], ['tien', 'Tiến độ thấp nhất'], ['tienGiam', 'Tiến độ cao nhất'], ['so', 'Theo số lệnh']]
+      .map(o => '<option value="' + o[0] + '"' + (st.sx === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></div>' +
     '<div class="kpis"><div class="kpi"><div class="l">Lệnh</div><div class="v">' + ds.length + '</div></div>' +
     '<div class="kpi"><div class="l">Phiếu hoàn thành</div><div class="v">' + allP.filter(p => p.pct >= 1).length + '/' + allP.length + '</div></div></div>' +
     (ds.length ? ds.map(l => '<div class="card tap" onclick="location.hash=\'lsx/' + encodeURIComponent(l.So_LSX) + '\'">' +
@@ -132,10 +139,53 @@ function vLSX(view, so) {
     '<div><b>Ngày cấp</b>' + esc(l.Ngay_Cap_Lenh) + '</div><div><b>Người cấp</b>' + esc(l.nguoi) + '</div></div>' + bar(l.pct) + '</div>' +
     (cho.length ? '<div class="infobox">Có ' + cho.length + ' yêu cầu đang chờ duyệt cho lệnh này. <a href="#yc">Xem</a></div>' : '') +
     (can(U, 'de_xuat') ? '<div class="acts"><button onclick="suaLSX(\'' + jsq(so) + '\')">✎ Đề xuất sửa</button><button onclick="xoa(\'LSX\',\'' + jsq(so) + '\')">🗑 Đề xuất xoá</button></div>' : '') +
-    '<h3>Phiếu sản xuất (' + l.psx.length + ')</h3>' +
-    (l.psx.length ? l.psx.map(p => '<div class="card tap" onclick="location.hash=\'psx/' + encodeURIComponent(p.Ma_PSX) + '\'">' +
+    '<div class="seg">' + [['ct', 'Chi tiết (' + l.soCT + ')'], ['phieu', 'Phiếu (' + l.psx.length + ')']].map(c =>
+      '<button class="' + (st.lsxTab === c[0] ? 'on' : '') + '" onclick="st.lsxTab=\'' + c[0] + '\';render()">' + c[1] + '</button>').join('') + '</div>' +
+    (st.lsxTab === 'phieu' ? dsPhieuLenh(l) : dsChiTietLenh(l));
+}
+/** Tab "Phiếu" của lệnh: lọc theo tiến độ, sắp xếp */
+function dsPhieuLenh(l) {
+  if (!l.psx.length) return '<div class="empty">Chưa có phiếu.</div>';
+  let ps = l.psx.filter(p => !st.pLoc || (st.pLoc === 'xong' ? p.pct >= 1 : p.pct < 1));
+  if (st.pSx === 'tien') ps = ps.slice().sort((a, b) => a.pct - b.pct);
+  if (st.pSx === 'cd') ps = ps.slice().sort((a, b) => (a.curIdx < 0 ? 99 : a.curIdx) - (b.curIdx < 0 ? 99 : b.curIdx));
+  return '<div class="chips">' + [['', 'Tất cả'], ['chua', 'Chưa xong'], ['xong', 'Đã xong']].map(c =>
+      '<button class="' + (st.pLoc === c[0] ? 'on' : '') + '" onclick="st.pLoc=\'' + c[0] + '\';render()">' + c[1] + '</button>').join('') +
+    '<select class="sel" onchange="st.pSx=this.value;render()">' + [['', 'Thứ tự phiếu'], ['tien', 'Tiến độ thấp trước'], ['cd', 'Công đoạn chậm trước']]
+      .map(o => '<option value="' + o[0] + '"' + (st.pSx === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></div>' +
+    (ps.length ? ps.map(p => '<div class="card tap" onclick="location.hash=\'psx/' + encodeURIComponent(p.Ma_PSX) + '\'">' +
       '<div class="row"><div class="grow"><div class="t1">' + esc(p.Ma_PSX) + '</div><div class="t2 ell">' + esc(p.Vat_Lieu) + ' · ' + p.lines.length + ' chi tiết</div></div>' + badge(p.Trang_Thai) + '</div>' +
-      stepChips(p) + bar(p.pct) + '</div>').join('') : '<div class="empty">Chưa có phiếu.</div>');
+      stepChips(p) + bar(p.pct) + '</div>').join('') : '<div class="empty">Không có phiếu phù hợp.</div>');
+}
+/** Tab "Chi tiết" của lệnh: từng chi tiết đang ở công đoạn nào, xong chưa – để chủ động đôn đốc (dí hàng).
+    Chi tiết chậm nhất (ít công đoạn xong nhất) đứng đầu mỗi sản phẩm. */
+function dsChiTietLenh(l) {
+  const all = l.sanPham.flatMap(s => s.dong.map(d => ({ s, d, td: TC.tienDoDong(M, d.p, d.ln) })));
+  if (!all.length) return '<div class="empty">Lệnh chưa có chi tiết.</div>';
+  const nXong = all.filter(x => x.td.xong).length;
+  const theoCD = {}; all.filter(x => x.td.buoc).forEach(x => { theoCD[x.td.buoc.ten] = (theoCD[x.td.buoc.ten] || 0) + 1; });
+  const cds = TC.sapCD(M, Object.keys(theoCD));
+  if (st.ctCD && !theoCD[st.ctCD]) st.ctCD = '';
+  const ds = all.filter(x => (st.ctLoc === 'all' || (st.ctLoc === 'xong' ? x.td.xong : !x.td.xong)) && (!st.ctCD || (x.td.buoc && x.td.buoc.ten === st.ctCD)));
+  let h = '<div class="kpis"><div class="kpi"><div class="l">Chi tiết xong</div><div class="v">' + nXong + '<small style="font-size:14px;color:var(--muted)">/' + all.length + '</small></div></div>' +
+    '<div class="kpi"><div class="l">Bộ đồng bộ</div><div class="v">' + fSL(l.boDongBo) + '<small style="font-size:14px;color:var(--muted)">/' + fSL(l.boTong) + '</small></div></div></div>' +
+    (cds.length ? '<h3>Chi tiết chưa xong đang ở công đoạn</h3><div class="chips wrap">' + cds.map(c =>
+      '<button class="' + (st.ctCD === c ? 'on' : '') + '" onclick="st.ctCD=st.ctCD===\'' + jsq(c) + '\'?\'\':\'' + jsq(c) + '\';st.ctLoc=\'chua\';render()">' + esc(c) + ' <b>' + theoCD[c] + '</b></button>').join('') + '</div>' : '') +
+    '<div class="chips">' + [['chua', 'Chưa xong (' + (all.length - nXong) + ')'], ['xong', 'Đã xong (' + nXong + ')'], ['all', 'Tất cả']].map(c =>
+      '<button class="' + (st.ctLoc === c[0] ? 'on' : '') + '" onclick="st.ctLoc=\'' + c[0] + '\';' + (c[0] === 'xong' ? 'st.ctCD=\'\';' : '') + 'render()">' + c[1] + '</button>').join('') + '</div>';
+  if (!ds.length) return h + '<div class="empty">' + (st.ctLoc === 'chua' && !st.ctCD ? '🎉 Mọi chi tiết đã xong.' : 'Không có chi tiết phù hợp.') + '</div>';
+  l.sanPham.forEach(s => {
+    const cua = ds.filter(x => x.s === s).sort((a, b) => a.td.soXong / (a.td.steps.length || 1) - b.td.soXong / (b.td.steps.length || 1) || (a.td.buoc ? a.td.buoc.x / (a.td.tong || 1) : 1) - (b.td.buoc ? b.td.buoc.x / (b.td.tong || 1) : 1));
+    if (!cua.length) return;
+    h += '<h3>' + esc(s.maSP) + (s.tenSP ? ' · ' + esc(s.tenSP) : '') + ' <span style="text-transform:none">– ' + fSL(s.dongBo) + '/' + fSL(s.sl) + ' bộ</span></h3><div class="card lines">' +
+      cua.map(({ d, td }) => '<div class="ln tap" onclick="location.hash=\'psx/' + encodeURIComponent(d.p.Ma_PSX) + '\'"><div class="row"><div class="grow"><b>' + esc(d.ten) + '</b>' +
+        '<div class="t2">' + esc(d.p.Ma_PSX.replace(l.So_LSX + '-', '')) + ' · ' + esc(d.ln.Dai) + '×' + esc(d.ln.Rong) + ' · SL ' + fSL(td.tong) + ' · ' + esc(d.p.Vat_Lieu) + '</div></div>' +
+        (td.xong ? '<span class="badge b-done">✔ Xong</span>' : td.buoc ? '<div style="text-align:right"><span class="badge b-run">' + esc(td.buoc.ten) + '</span><div class="t2">' + fSL(td.buoc.x) + '/' + fSL(td.tong) +
+          (td.truoc ? ' · có sẵn ' + fSL(td.truoc.x - td.buoc.x) : '') + '</div></div>' : '<span class="badge">Chưa có CĐ</span>') + '</div>' +
+        '<div class="steps mini">' + td.steps.map((x, i) => '<span class="step ' + (x.t > 0 && x.x >= x.t ? 'done' : i === td.cur ? 'cur' : '') + '">' + esc(x.ten) +
+          (x.t > 0 && x.x < x.t && x.x > 0 ? ' ' + fSL(x.x) + '/' + fSL(x.t) : '') + '</span>').join('') + '</div></div>').join('') + '</div>';
+  });
+  return h;
 }
 
 /* ---------- Chi tiết phiếu ---------- */

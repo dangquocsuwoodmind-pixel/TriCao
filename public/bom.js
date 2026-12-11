@@ -71,6 +71,7 @@ async function bomDocExcel(file) {
     else if (/^QU[IY] CACH BI LIEU/.test(h)) col.bl = c;
     else if (/^VAT LIEU/.test(h)) col.vl = c;
     else if (col.vl && c > col.vl) {
+      if (/\bSAI\b/.test(h)) continue;                         // cột dung sai, không phải công đoạn
       if (/^GHI CHU/.test(h)) { if (steps.length && !steps[steps.length - 1].note) steps[steps.length - 1].note = c; }
       else steps.push({ ten: h, col: c, note: 0 });
     }
@@ -84,6 +85,18 @@ async function bomDocExcel(file) {
   }
   if (!col.dai || !col.rong || !col.day) throw new Error('Không tìm thấy cột Dài/Rộng/Dày dưới "Qui cách thành phẩm"');
   if (!steps.length) throw new Error('Không tìm thấy cột công đoạn nào sau cột Vật liệu');
+  // Cột dung sai (tuỳ chọn): tiêu đề/tiêu đề phụ có chữ "SAI" (D SAI, DUNG SAI, DUNG SAI DÀI…) hoặc nhóm "DUNG SAI" có cột phụ DÀI / RỘNG.
+  // Không ghi rõ dài/rộng thì theo cột đứng ngay trước (sau cột Dài → dung sai dài, sau cột Rộng → dung sai rộng).
+  let nhom = '';
+  for (let c = 1; c <= ws.maxCol; c++) {
+    const tren = k(hr, c), duoi = k(hr + 1, c);
+    if (tren) nhom = tren;
+    const laDS = /\bSAI\b/.test(tren) || /\bSAI\b/.test(duoi) || (/\bSAI\b/.test(nhom) && /^(DAI|RONG)$/.test(duoi));
+    if (!laDS || c === col.dai || c === col.rong) continue;
+    const nhan = tren + ' ' + duoi;
+    const f = /RONG/.test(nhan) ? 'dsRong' : /DAI/.test(nhan) ? 'dsDai' : c - 1 === col.dai ? 'dsDai' : c - 1 === col.rong ? 'dsRong' : !col.dsDai ? 'dsDai' : 'dsRong';
+    if (!col[f]) col[f] = c;
+  }
 
   const lines = [], canhBao = [], maSPs = new Set();
   for (let r = hr + 2; r <= ws.maxRow; r++) {
@@ -106,10 +119,13 @@ async function bomDocExcel(file) {
     lines.push({
       loai: pk ? 'CT' : 'CUM', maCum: cum, maPK: pk, maPL: col.pl ? bomMa(g(r, col.pl)) : '', ten: tenCT,
       dai: g(r, col.dai), rong: g(r, col.rong), day: g(r, col.day), slct: col.sl ? g(r, col.sl) : '',
-      vatLieu: String(g(r, col.vl)).trim(), buoc: pairs.map(x => x.ten), ghiChu
+      vatLieu: String(g(r, col.vl)).trim(), buoc: pairs.map(x => x.ten), ghiChu,
+      dsDai: col.dsDai ? g(r, col.dsDai) : '', dsRong: col.dsRong ? g(r, col.dsRong) : ''
     });
   }
   if (!lines.length) throw new Error('Không có dòng dữ liệu nào trong sheet ' + ten);
+  if (!col.dsDai || !col.dsRong) canhBao.push('File không có cột dung sai ' + [!col.dsDai && 'Dài', !col.dsRong && 'Rộng'].filter(Boolean).join(' / ') +
+    ' (tiêu đề có chữ "D SAI" / "DUNG SAI") – nhập dung sai bằng nút Sửa BOM sau khi upload');
   return { sheet: ten, maSP: maSPs.size === 1 ? [...maSPs][0] : '', maSPs: [...maSPs], lines, canhBao };
 }
 
@@ -137,21 +153,26 @@ function bomVe() {
     (!loc || (loc === 'cho' && x.cho) || (loc === 'chua' && !x.cur.length) || (loc === 'ngung' && /NGỪNG/i.test(x.p.trangThai))));
   const el = $('dsBOM');
   if (!rows.length) { el.innerHTML = '<div class="empty">' + (BD.products.length ? 'Không có sản phẩm phù hợp.' : 'Chưa có sản phẩm. Bấm "Upload BOM Excel" để tạo sản phẩm đầu tiên.') + '</div>'; return; }
-  el.innerHTML = '<table><thead><tr><th>Mã SP</th><th>Tên sản phẩm</th><th>Quy cách</th><th>BOM hiện hành</th><th>Phiên bản mới nhất</th><th>Số PB</th><th>Đang dùng trong lệnh</th><th>Trạng thái</th></tr></thead><tbody>' +
+  el.innerHTML = '<table class="sx"><thead><tr><th>Mã SP</th><th>Tên sản phẩm</th><th>Quy cách</th><th>BOM hiện hành</th><th>Phiên bản mới nhất</th><th>Số PB</th><th>Đang dùng trong lệnh</th><th>Trạng thái</th></tr></thead><tbody>' +
     rows.map(x => '<tr class="clk" onclick="bomMoSP(\'' + jsq(x.p.maSP) + '\')"><td><b>' + esc(x.p.maSP) + '</b></td><td class="wrap">' + esc(x.p.tenSP) + '</td><td>' + esc(x.p.quyCach) + '</td>' +
-      '<td class="wrap">' + (x.cur.length ? x.cur.map(v => esc(v.ma) + bomBT(v.bt)).join('<br>') : '<span class="muted">Chưa có</span>') + '</td>' +
-      '<td>' + (x.last ? esc(x.last.ma) + bomBT(x.last.bt) + ' ' + bomBadge(x.last.tt) : '—') + '</td><td>' + x.vs.length + '</td>' +
+      '<td class="wrap">' + (x.cur.length ? x.cur.map(v => esc(v.ma) + bomBT(v.bt) + bomCanhBaoDS(v)).join('<br>') : '<span class="muted">Chưa có</span>') + '</td>' +
+      '<td>' + (x.last ? esc(x.last.ma) + bomBT(x.last.bt) + ' ' + bomBadge(x.last.tt) + bomCanhBaoLoi(x.last) : '—') + '</td><td>' + x.vs.length + '</td>' +
       '<td class="wrap">' + (x.dung.length ? esc(x.dung.slice(0, 4).join(', ')) + (x.dung.length > 4 ? '…' : '') : '<span class="muted">—</span>') + '</td>' +
       '<td>' + badge(x.p.trangThai) + '</td></tr>').join('') + '</tbody></table>';
 }
 
+/** Cảnh báo cạnh mã phiên bản: BOM chờ duyệt có lỗi (phải sửa, không được duyệt) / chi tiết chưa có dung sai */
+const bomCanhBaoLoi = v => v && v.loi ? ' <span class="badge b-late" title="Phải sửa BOM trước khi duyệt">⚠ ' + v.loi + ' lỗi – cần sửa BOM</span>' : '';
+const bomCanhBaoDS = v => v && v.thieuDS ? ' <span class="badge b-hold" title="Chi tiết chưa có dung sai Dài/Rộng – phiếu in để trống cột D SAI">' + v.thieuDS + ' CT thiếu dung sai</span>' : '';
 function bomNutPB(v) {
   const h = ['<button class="sm" onclick="bomXemPB(\'' + jsq(v.ma) + '\')">Xem</button>'];
   const vs = bomVers(v.maSP, v.bt), last = vs.filter(x => x.tt !== 'DA_HUY').pop();
   if (bomCo('bom_sua') && v.tt !== 'DA_HUY')
     h.push('<button class="sm" onclick="bomSua(\'' + jsq(v.ma) + '\')">' + (last && last.ma === v.ma ? '✎ Sửa' : '⧉ Sao chép biến thể') + '</button>');
+  // BOM còn lỗi: không hiện nút Duyệt – phải sửa BOM trước (máy chủ cũng chặn)
   if (v.tt === 'CHO_DUYET' && bomCo('bom_duyet') && v.nguoiGui !== BD.me)
-    h.push('<button class="sm ok" onclick="bomDuyet(\'' + jsq(v.ma) + '\')">✔ Duyệt</button><button class="sm" onclick="bomTuChoi(\'' + jsq(v.ma) + '\')">✖ Từ chối</button>');
+    h.push((v.loi ? '<button class="sm" onclick="bomDuyet(\'' + jsq(v.ma) + '\')" title="Xem lỗi">⚠ Xem lỗi</button>'
+      : '<button class="sm ok" onclick="bomDuyet(\'' + jsq(v.ma) + '\')">✔ Duyệt</button>') + '<button class="sm" onclick="bomTuChoi(\'' + jsq(v.ma) + '\')">✖ Từ chối</button>');
   if (['CHO_DUYET', 'TU_CHOI'].includes(v.tt) && (v.nguoiGui === BD.me || U.role === 'admin') && !v.dungTrong.length)
     h.push('<button class="sm" onclick="bomHuy(\'' + jsq(v.ma) + '\')">Huỷ bản này</button>');
   return h.join('');
@@ -166,9 +187,9 @@ function bomMoSP(maSP) {
     (bomCo('bom_up') ? '<button class="pri" onclick="dongPhieu();bomUpload(\'' + jsq(p.maSP) + '\')">⬆ Upload phiên bản BOM mới</button>' : '') + '</div>' +
     '<div class="meta"><div><b>Mã SP</b>' + esc(p.maSP) + '</div><div><b>Tên</b>' + esc(p.tenSP) + '</div><div><b>Quy cách</b>' + esc(p.quyCach || '—') + '</div>' +
     '<div><b>Người tạo</b>' + esc(tenNg(p.nguoiTao)) + '<br><small class="muted">' + esc(p.ngayTao) + '</small></div><div><b>Ghi chú</b>' + esc(p.ghiChu || '—') + '</div></div>' +
-    '<h3>Các phiên bản BOM (' + vs.length + ')</h3><div class="card"><div class="scroll"><table><thead><tr><th>Phiên bản</th><th>Biến thể</th><th>Trạng thái</th><th>Nguồn</th><th>Số CT</th>' +
+    '<h3>Các phiên bản BOM (' + vs.length + ')</h3><div class="card"><div class="scroll"><table class="sx"><thead><tr><th>Phiên bản</th><th>Biến thể</th><th>Trạng thái</th><th>Nguồn</th><th>Số CT</th>' +
     '<th>Người gửi</th><th>Người duyệt</th><th>Ghi chú duyệt</th><th>Dùng trong lệnh</th><th></th></tr></thead><tbody>' +
-    (vs.length ? vs.map(v => '<tr><td><b>' + esc(v.ma) + '</b></td><td>' + (v.bt ? bomBT(v.bt) : '<span class="muted">mặc định</span>') + '</td><td>' + bomBadge(v.tt) + '</td><td class="wrap">' + esc(v.nguon) + (v.ghiChu ? '<br><small class="muted">' + esc(v.ghiChu) + '</small>' : '') + '</td>' +
+    (vs.length ? vs.map(v => '<tr><td><b>' + esc(v.ma) + '</b></td><td>' + (v.bt ? bomBT(v.bt) : '<span class="muted">mặc định</span>') + '</td><td>' + bomBadge(v.tt) + bomCanhBaoLoi(v) + bomCanhBaoDS(v) + '</td><td class="wrap">' + esc(v.nguon) + (v.ghiChu ? '<br><small class="muted">' + esc(v.ghiChu) + '</small>' : '') + '</td>' +
       '<td>' + v.soCT + '</td><td>' + esc(tenNg(v.nguoiGui)) + '<br><small class="muted">' + esc(v.tgGui) + '</small></td>' +
       '<td>' + esc(tenNg(v.nguoiDuyet)) + (v.tgDuyet ? '<br><small class="muted">' + esc(v.tgDuyet) + '</small>' : '') + '</td>' +
       '<td class="wrap">' + esc(v.ghiChuDuyet) + '</td><td class="wrap">' + (v.dungTrong.length ? '🔒 ' + esc(v.dungTrong.join(', ')) : '<span class="muted">—</span>') + '</td>' +
@@ -179,12 +200,18 @@ function bomMoSP(maSP) {
   moDrawer(h);
 }
 
+/** Ô dung sai: chi tiết sản xuất chưa có dung sai được tô vàng để dễ thấy */
+const bomODS = (l, v) => l.loai === 'CUM' ? '<td></td>' : v ? '<td class="r">' + esc(bomDS(v)) + '</td>'
+  : '<td class="r ' + ((l.buoc || []).length ? 'thieu' : 'muted') + '" title="Chưa có dung sai">—</td>';
+/** Hiển thị dung sai: số thuần "1" → "±1" */
+const bomDS = v => { const t = String(v == null ? '' : v).trim(); return /^\d+([.,]\d+)?$/.test(t) ? '±' + t.replace('.', ',') : t; };
 function bomBangDong(lines) {
-  return '<div class="card"><div class="scroll"><table class="bomtb"><thead><tr><th>#</th><th>Mã cụm</th><th>Mã PK</th><th>Tên chi tiết</th><th class="r">Dài</th><th class="r">Rộng</th><th class="r">Dày</th>' +
+  return '<div class="card"><div class="scroll"><table class="bomtb"><thead><tr><th>#</th><th>Mã cụm</th><th>Mã PK</th><th>Tên chi tiết</th><th class="r">Dài</th><th class="r">DS dài</th><th class="r">Rộng</th><th class="r">DS rộng</th><th class="r">Dày</th>' +
     '<th class="r">SLCT</th><th>Vật liệu</th><th>Quy trình công đoạn</th></tr></thead><tbody>' +
     lines.map((l, i) => '<tr class="' + (l.loai === 'CUM' ? 'cum' : '') + '"><td>' + (l.stt || i + 1) + '</td><td>' + esc(l.maCum) + '</td><td>' + esc(l.maPK) + '</td>' +
       '<td class="wrap">' + esc(l.ten) + (l.loai === 'CUM' ? ' <small class="muted">(cụm)</small>' : '') + '</td>' +
-      '<td class="r">' + esc(bomSo(l.dai)) + '</td><td class="r">' + esc(bomSo(l.rong)) + '</td><td class="r">' + esc(bomSo(l.day)) + '</td><td class="r">' + esc(bomSo(l.slct)) + '</td>' +
+      '<td class="r">' + esc(bomSo(l.dai)) + '</td>' + bomODS(l, l.dsDai) + '<td class="r">' + esc(bomSo(l.rong)) + '</td>' + bomODS(l, l.dsRong) +
+      '<td class="r">' + esc(bomSo(l.day)) + '</td><td class="r">' + esc(bomSo(l.slct)) + '</td>' +
       '<td>' + esc(l.vatLieu) + '</td><td>' + (l.loai === 'CUM' ? '' : l.buoc.length ? bomChips(bomDanhSo(l.buoc)) : '<span class="badge b-late">Chưa có</span>') +
       (Object.keys(l.ghiChu || {}).length ? '<small class="muted">' + esc(Object.entries(l.ghiChu).map(([a, b]) => a + ': ' + b).join(' · ')) + '</small>' : '') + '</td></tr>').join('') +
     '</tbody></table></div></div>';
@@ -199,7 +226,8 @@ async function bomXemPB(ma) {
       '<div class="meta"><div><b>Người gửi</b>' + esc(tenNg(v.nguoiGui)) + '<br><small class="muted">' + esc(v.tgGui) + '</small></div>' +
       '<div><b>Người duyệt</b>' + esc(tenNg(v.nguoiDuyet) || '—') + '<br><small class="muted">' + esc(v.tgDuyet) + '</small></div>' +
       '<div><b>Sao chép từ</b>' + esc(v.tuPB || '—') + '</div><div><b>Dùng trong lệnh</b>' + esc(v.dungTrong.join(', ') || '—') + '</div>' +
-      '<div><b>Ghi chú</b>' + esc(v.ghiChu || '—') + '</div><div><b>Ghi chú duyệt</b>' + esc(v.ghiChuDuyet || '—') + '</div></div>' + bomBangDong(r.lines));
+      '<div><b>Ghi chú</b>' + esc(v.ghiChu || '—') + '</div><div><b>Ghi chú duyệt</b>' + esc(v.ghiChuDuyet || '—') + '</div></div>' +
+      (v.tt === 'CHO_DUYET' ? bomList(r.check.errors, 'warnbox', 'Lỗi – phải sửa BOM trước khi duyệt:') : '') + bomList(r.check.warnings, 'infobox', 'Lưu ý:') + bomBangDong(r.lines));
   } catch (e) { loi(e); } finally { loading(false); }
 }
 
@@ -292,7 +320,8 @@ function bomDongSua(l) {
   const buoc = (l.buoc || []).map(bomGocCD), cum = l.loai === 'CUM';
   let cds = ''; for (let i = 0; i < bomSoCotCD; i++) cds += bomOCD(buoc[i] || '', cum);
   return '<tr data-pl="' + esc(l.maPL || '') + '"><td><select data-k="loai" onchange="bomDoiLoai(this)"><option value="CT"' + (l.loai !== 'CUM' ? ' selected' : '') + '>Chi tiết</option><option value="CUM"' + (l.loai === 'CUM' ? ' selected' : '') + '>Cụm</option></select></td>' +
-    bomO('maCum', l.maCum, 'w-s') + bomO('maPK', l.maPK, 'w-s') + bomO('ten', l.ten, 'w-l') + bomO('dai', l.dai, 'w-n') + bomO('rong', l.rong, 'w-n') + bomO('day', l.day, 'w-n') +
+    bomO('maCum', l.maCum, 'w-s') + bomO('maPK', l.maPK, 'w-s') + bomO('ten', l.ten, 'w-l') +
+    bomO('dai', l.dai, 'w-n') + bomO('dsDai', l.dsDai, 'w-ds', '±') + bomO('rong', l.rong, 'w-n') + bomO('dsRong', l.dsRong, 'w-ds', '±') + bomO('day', l.day, 'w-n') +
     bomO('slct', l.slct, 'w-n') + bomO('vatLieu', l.vatLieu, 'w-m') + cds +
     bomO('ghiChu', gc, 'w-l', 'CẮT VÁN: ghi chú; …') +
     '<td class="act" style="white-space:nowrap"><button class="sm" title="Lên" onclick="bomDongLen(this)">↑</button><button class="sm" title="Chèn dòng dưới" onclick="bomDongChen(this)">＋</button><button class="sm" title="Xoá dòng" onclick="this.closest(\'tr\').remove()">✕</button></td></tr>';
@@ -323,8 +352,9 @@ async function bomSua(ma) {
     ? '<div class="warnbox">🔒 Phiên bản <b>' + esc(v.ma) + '</b> đang nằm trong lệnh sản xuất: <b>' + esc(v.dungTrong.join(', ')) + '</b>.<br>Khi lưu, hệ thống <b>sao chép thành phiên bản mới</b> và áp dụng thay đổi trên bản mới; bản cũ và các lệnh đã tạo giữ nguyên.</div>'
     : '<div class="infobox">Phiên bản chưa dùng trong lệnh nào – sửa trực tiếp. Sau khi lưu, phiên bản chuyển về <b>Chờ duyệt</b> và chỉ dùng tạo lệnh được khi đã duyệt lại.</div>') +
     '<p class="muted" style="margin:6px 0">Quy trình: chọn công đoạn theo thứ tự ở các cột <b>CD1 → CD' + bomMaxCD() + '</b> (giống phiếu sản xuất), ô nào không dùng để trống. ' +
-    'Công đoạn lặp lại (vd. cắt ván / dán biên 2 lần) cứ chọn lại cùng tên – màn hình tự hiện "CẮT VÁN 2", dữ liệu BOM vẫn lưu tên gốc và hệ thống tự đánh số khi tạo phiếu.</p>' +
-    '<div class="scroll" style="max-height:55vh"><table id="bomEdit" class="bomed"><thead><tr><th>Loại</th><th>Mã cụm</th><th>Mã PK</th><th>Tên chi tiết</th><th>Dài</th><th>Rộng</th><th>Dày</th><th>SLCT</th><th>Vật liệu</th>' +
+    'Công đoạn lặp lại (vd. cắt ván / dán biên 2 lần) cứ chọn lại cùng tên – màn hình tự hiện "CẮT VÁN 2", dữ liệu BOM vẫn lưu tên gốc và hệ thống tự đánh số khi tạo phiếu.<br>' +
+    '<b>Dung sai</b> (cột ± Dài / ± Rộng): nhập số mm, vd. <code>1</code> = ±1 mm, hoặc ghi dạng <code>+0/-1</code>. Dung sai được in vào cột D SAI của phiếu sản xuất.</p>' +
+    '<div class="scroll" style="max-height:55vh"><table id="bomEdit" class="bomed"><thead><tr><th>Loại</th><th>Mã cụm</th><th>Mã PK</th><th>Tên chi tiết</th><th>Dài</th><th>± Dài</th><th>Rộng</th><th>± Rộng</th><th>Dày</th><th>SLCT</th><th>Vật liệu</th>' +
     Array.from({ length: bomSoCotCD }, (_, i) => '<th>CD' + (i + 1) + '</th>').join('') + '<th>Ghi chú công đoạn</th><th></th></tr></thead><tbody>' +
     r.lines.map(bomDongSua).join('') + '</tbody></table></div>' +
     '<div class="form" style="margin-top:10px"><label>Biến thể (đổi tên = sao chép sang biến thể mới)<input id="bomBT" value="' + esc(v.bt) + '"></label>' +
@@ -359,20 +389,32 @@ async function bomDuyet(ma) {
   try { loading(true, 'Đang tải BOM…'); r = await api('/api/bom?a=lines&ma=' + encodeURIComponent(ma)); }
   catch (e) { loi(e); return; } finally { loading(false); }
   const v = r.version, cur = bomVers(v.maSP, v.bt).filter(x => x.tt === 'DA_DUYET').pop();
+  const loi = (r.check && r.check.errors) || [], luuY = (r.check && r.check.warnings) || [];
+  if (loi.length) {
+    // Có lỗi: ẩn nút duyệt, yêu cầu sửa BOM (hoặc từ chối để người gửi sửa)
+    modal({
+      title: 'BOM ' + esc(v.ma) + bomBT(v.bt) + ' – phải sửa trước khi duyệt', wide: true,
+      body: '<div class="warnbox"><b>Không thể duyệt:</b> BOM có ' + loi.length + ' lỗi. Phải <b>sửa BOM</b> (người có quyền sửa) hoặc <b>từ chối</b> để người gửi sửa lại.</div>' +
+        bomList(loi, 'warnbox', 'Lỗi cần sửa:') + bomList(luuY, 'infobox', 'Lưu ý:') + bomBangDong(r.lines),
+      buttons: (bomCo('bom_sua') ? [{ t: '✎ Sửa BOM', cls: 'pri', fn: () => { bomSua(v.ma); } }] : [])
+        .concat([{ t: '✖ Từ chối', cls: 'danger', fn: () => { bomTuChoi(v.ma, 'Phải sửa BOM: ' + loi.slice(0, 3).join('; ')); } }])
+    });
+    return;
+  }
   modal({
     title: 'Duyệt BOM ' + esc(v.ma) + bomBT(v.bt), wide: true,
     body: '<p>Gửi bởi <b>' + esc(tenNg(v.nguoiGui)) + '</b> lúc ' + esc(v.tgGui) + ' · ' + esc(v.nguon) + (v.ghiChu ? ' · <i>' + esc(v.ghiChu) + '</i>' : '') + '</p>' +
       (cur ? '<div class="infobox">Sau khi duyệt, <b>' + esc(v.ma) + '</b> thành BOM hiện hành' + (v.bt ? ' của biến thể ' + esc(v.bt) : '') + '; <b>' + esc(cur.ma) + '</b> chuyển sang "Đã thay thế" (các lệnh đã tạo không đổi).</div>' : '') +
-      bomBangDong(r.lines) + '<div class="form" style="margin-top:10px"><label class="full">Ghi chú duyệt (không bắt buộc)<input id="gcBom"></label></div>',
+      bomList(luuY, 'infobox', 'Lưu ý:') + bomBangDong(r.lines) + '<div class="form" style="margin-top:10px"><label class="full">Ghi chú duyệt (không bắt buộc)<input id="gcBom"></label></div>',
     buttons: [{ t: '✔ Duyệt BOM', cls: 'ok', fn: async m => {
       await api('/api/bom', { body: { a: 'approve', ma: v.ma, hash: v.hash, note: m.querySelector('#gcBom').value } });
       toast('Đã duyệt ' + v.ma); dongPhieu(); await bomTai(); lxTai(true);
     } }]
   });
 }
-function bomTuChoi(ma) {
+function bomTuChoi(ma, lyDo) {
   modal({
-    title: 'Từ chối BOM ' + esc(ma), body: '<div class="form"><label class="full">Lý do từ chối (bắt buộc)<textarea id="gcBom" rows="3"></textarea></label></div>',
+    title: 'Từ chối BOM ' + esc(ma), body: '<div class="form"><label class="full">Lý do từ chối (bắt buộc)<textarea id="gcBom" rows="3">' + esc(lyDo || '') + '</textarea></label></div>',
     buttons: [{ t: 'Từ chối', cls: 'danger', fn: async m => { await api('/api/bom', { body: { a: 'reject', ma, note: m.querySelector('#gcBom').value } }); toast('Đã từ chối ' + ma); dongPhieu(); await bomTai(); } }]
   });
 }
@@ -441,10 +483,12 @@ function lxDem() {
   const el = $('cntLX'); el.hidden = !n; el.textContent = n;
 }
 function lxLoc(b) { lxLocV = b.dataset.v; document.querySelectorAll('#lxLoc button').forEach(x => x.classList.toggle('on', x === b)); lxVe(); }
-function lxNut(d) {
+/** coLoi: bản tính lại từ BOM còn lỗi → không hiện nút phê duyệt (phải sửa BOM rồi lập đề xuất mới) */
+function lxNut(d, coLoi) {
   const h = ['<button class="sm" onclick="event.stopPropagation();lxXem(\'' + d.id + '\')">Xem</button>'];
   if (d.tt === 'CHO_DUYET' && bomCo('lsx_duyet') && d.nguoiTao !== LXD.me)
-    h.push('<button class="sm ok" onclick="event.stopPropagation();lxDuyet(\'' + d.id + '\')">✔ Phê duyệt</button><button class="sm" onclick="event.stopPropagation();lxTuChoi(\'' + d.id + '\')">✖ Từ chối</button>');
+    h.push((coLoi ? '' : '<button class="sm ok" onclick="event.stopPropagation();lxDuyet(\'' + d.id + '\')">✔ Phê duyệt</button>') +
+      '<button class="sm" onclick="event.stopPropagation();lxTuChoi(\'' + d.id + '\')">✖ Từ chối</button>');
   if (d.tt === 'CHO_DUYET' && (d.nguoiTao === LXD.me || U.role === 'admin')) h.push('<button class="sm" onclick="event.stopPropagation();lxHuy(\'' + d.id + '\')">Huỷ</button>');
   return h.join('');
 }
@@ -453,7 +497,7 @@ function lxVe() {
   const ds = LXD.list.filter(d => lxLocV === 'all' || (lxLocV === 'cho' ? d.tt === 'CHO_DUYET' || d.tt === 'DANG_XU_LY' : d.nguoiTao === LXD.me));
   const el = $('dsLX');
   if (!ds.length) { el.innerHTML = '<div class="empty">' + (lxLocV === 'cho' ? 'Không có đề xuất lệnh nào đang chờ duyệt.' : 'Chưa có đề xuất lệnh.') + '</div>'; return; }
-  el.innerHTML = '<table><thead><tr><th>Mã đề xuất</th><th>Số LSX</th><th>Tên lệnh</th><th>Nội dung</th><th>Người tạo</th><th>Trạng thái</th><th>Người duyệt</th><th>Ghi chú duyệt</th><th></th></tr></thead><tbody>' +
+  el.innerHTML = '<table class="sx"><thead><tr><th>Mã đề xuất</th><th>Số LSX</th><th>Tên lệnh</th><th>Nội dung</th><th>Người tạo</th><th>Trạng thái</th><th>Người duyệt</th><th>Ghi chú duyệt</th><th></th></tr></thead><tbody>' +
     ds.map(d => '<tr class="clk" onclick="lxXem(\'' + d.id + '\')"><td>' + esc(d.id) + '</td><td><b>' + esc(d.soLSX) + '</b></td><td class="wrap">' + esc(d.tenLSX) + '</td>' +
       '<td class="wrap">' + esc(d.tomTat) + '</td><td>' + esc(tenNg(d.nguoiTao)) + '<br><small class="muted">' + esc(d.tgTao) + '</small></td><td>' + bomBadge(d.tt, true) + '</td>' +
       '<td>' + esc(tenNg(d.nguoiDuyet)) + (d.tgDuyet ? '<br><small class="muted">' + esc(d.tgDuyet) + '</small>' : '') + '</td><td class="wrap">' + esc(d.ghiChuDuyet) + '</td>' +
@@ -473,16 +517,18 @@ function lxVePlan(p) {
     '<h3>Phiếu sản xuất sẽ tạo (' + p.psx.length + ') – gộp chi tiết cùng tên, vật liệu, độ dày và quy trình</h3>' +
     p.psx.map((x, i) => '<details class="pf"' + (i < 3 ? ' open' : '') + '><summary><b>' + esc(x.ma) + '</b> · ' + esc(x.ten) + ' · ' + esc(x.vatLieu) + ' · ' + x.lines.length + ' dòng · ' +
       fSL(x.lines.reduce((a, l) => a + l.tong, 0)) + ' chi tiết</summary><div class="in">' + bomChips(x.buoc) +
-      '<div class="scroll" style="margin-top:8px"><table><thead><tr><th>Mã dòng</th><th>Nhãn</th><th class="r">Dài</th><th class="r">Rộng</th><th class="r">SL/bộ</th><th class="r">Tổng SL</th></tr></thead><tbody>' +
-      x.lines.map(l => '<tr><td>' + esc(l.ma) + '</td><td>' + esc(l.nhan) + '</td><td class="r">' + esc(l.dai) + '</td><td class="r">' + esc(l.rong) + '</td><td class="r">' + esc(l.sl1) + '</td><td class="r"><b>' + fSL(l.tong) + '</b></td></tr>').join('') +
+      '<div class="scroll" style="margin-top:8px"><table><thead><tr><th>Mã dòng</th><th>Nhãn</th><th class="r">Dài</th><th class="r">DS dài</th><th class="r">Rộng</th><th class="r">DS rộng</th><th class="r">SL/bộ</th><th class="r">Tổng SL</th></tr></thead><tbody>' +
+      x.lines.map(l => '<tr><td>' + esc(l.ma) + '</td><td>' + esc(l.nhan) + '</td><td class="r">' + esc(l.dai) + '</td>' + bomODS({ loai: 'CT', buoc: [1] }, l.dsDai) +
+        '<td class="r">' + esc(l.rong) + '</td>' + bomODS({ loai: 'CT', buoc: [1] }, l.dsRong) + '<td class="r">' + esc(l.sl1) + '</td><td class="r"><b>' + fSL(l.tong) + '</b></td></tr>').join('') +
       '</tbody></table></div></div></details>').join('');
 }
 
 const lxIso = d => { const m = String(d || '').match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? m[3] + '-' + m[2] + '-' + m[1] : ''; };
 const lxDmy = s => { const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? m[3] + '/' + m[2] + '/' + m[1] : ''; };
-function lxDongSP() {
+const lxTenChon = c => c.maSP + ' – ' + c.tenSP + (c.bt ? ' · màu ' + c.bt : '') + ' (' + c.ma + ', ' + c.soCT + ' CT)';
+function lxDongSP(ma) {
   return '<tr><td><select data-k="ma" style="min-width:380px"><option value="">— Chọn sản phẩm (BOM hiện hành) —</option>' +
-    LXD.choices.map(c => '<option value="' + esc(c.ma) + '">' + esc(c.maSP + ' – ' + c.tenSP + (c.bt ? ' · màu ' + c.bt : '') + ' (' + c.ma + ', ' + c.soCT + ' CT)') + '</option>').join('') + '</select></td>' +
+    LXD.choices.map(c => '<option value="' + esc(c.ma) + '"' + (c.ma === ma ? ' selected' : '') + '>' + esc(lxTenChon(c)) + '</option>').join('') + '</select></td>' +
     '<td><input data-k="sl" type="number" min="1" step="1" style="width:110px" placeholder="Số bộ"></td>' +
     '<td><button class="sm" onclick="this.closest(\'tr\').remove()">✕</button></td></tr>';
 }
@@ -502,10 +548,13 @@ function lxTao() {
     '<div class="form"><label>Số LSX<input id="lxSo" value="' + esc(LXD.suggest) + '"></label><label class="full" style="grid-column:span 2">Tên lệnh<input id="lxTen" placeholder="vd. 605 MLM6626---PO - 5090-5132"></label>' +
     '<label>Ngày cấp lệnh<input id="lxNgay" type="date" value="' + lxIso(LXD.today) + '"></label><label>Người cấp lệnh<input id="lxNguoi" value="' + esc(U.name) + '"></label>' +
     '<label>Hạn hoàn thành<input id="lxHan" type="date"></label></div>' +
-    '<h3>Sản phẩm trong lệnh</h3><table id="lxSP"><thead><tr><th>Sản phẩm / BOM</th><th>Số lượng (bộ)</th><th></th></tr></thead><tbody>' + lxDongSP() + '</tbody></table>' +
+    '<h3>Sản phẩm trong lệnh</h3>' +
+    '<div class="lxtim"><input id="lxTim" autocomplete="off" placeholder="🔍 Tìm sản phẩm: gõ mã, tên, màu, quy cách… rồi bấm vào kết quả (hoặc Enter) để thêm vào lệnh">' +
+    '<div id="lxKQ" class="lxkq" hidden></div></div>' +
+    '<table id="lxSP"><thead><tr><th>Sản phẩm / BOM</th><th>Số lượng (bộ)</th><th></th></tr></thead><tbody>' + lxDongSP() + '</tbody></table>' +
     '<div id="lxXemTruoc"></div>';
   modal({
-    title: 'Tạo lệnh sản xuất từ BOM', wide: true, body,
+    title: 'Tạo lệnh sản xuất từ BOM', wide: true, body, onOpen: lxGanTim,
     buttons: [
       { t: '+ Thêm sản phẩm', fn: m => { m.querySelector('#lxSP tbody').insertAdjacentHTML('beforeend', lxDongSP()); return false; } },
       { t: '👁 Xem trước', fn: async m => {
@@ -526,6 +575,36 @@ function lxTao() {
     ]
   });
 }
+/** Ô tìm sản phẩm trong hộp thoại tạo lệnh: lọc theo mã/tên/màu/quy cách/mã BOM (không dấu), bấm để thêm dòng. */
+function lxGanTim(m) {
+  const inp = m.querySelector('#lxTim'), kq = m.querySelector('#lxKQ'), tb = m.querySelector('#lxSP tbody');
+  let ds = [];
+  const daChon = () => new Set([...tb.querySelectorAll('[data-k=ma]')].map(s => s.value).filter(Boolean));
+  const them = ma => {
+    const trong = [...tb.querySelectorAll('tr')].find(tr => !tr.querySelector('[data-k=ma]').value);
+    if (trong) trong.querySelector('[data-k=ma]').value = ma; else tb.insertAdjacentHTML('beforeend', lxDongSP(ma));
+    const tr = [...tb.querySelectorAll('tr')].find(x => x.querySelector('[data-k=ma]').value === ma);
+    inp.value = ''; kq.hidden = true;
+    if (tr) { const sl = tr.querySelector('[data-k=sl]'); sl.focus(); tr.classList.add('moi'); setTimeout(() => tr.classList.remove('moi'), 1200); }
+  };
+  const ve = () => {
+    const q = bomKhongDau(inp.value);
+    if (!q) { kq.hidden = true; return; }
+    const tu = q.split(' '), co = daChon();
+    ds = LXD.choices.filter(c => { const t = bomKhongDau([c.maSP, c.tenSP, c.quyCach, c.bt, c.ma].join(' ')); return tu.every(w => t.includes(w)); }).slice(0, 15);
+    kq.hidden = false;
+    kq.innerHTML = ds.length ? ds.map((c, i) => '<div class="it' + (i === 0 ? ' on' : '') + (co.has(c.ma) ? ' da' : '') + '" data-ma="' + esc(c.ma) + '"><b>' + esc(c.maSP) + '</b> – ' + esc(c.tenSP) +
+      (c.bt ? ' <span class="badge b-run">màu ' + esc(c.bt) + '</span>' : '') + (c.quyCach ? ' <small class="muted">' + esc(c.quyCach) + '</small>' : '') +
+      ' <small class="muted">· ' + esc(c.ma) + ' · ' + c.soCT + ' CT</small>' + (co.has(c.ma) ? ' <small class="muted">(đã có trong lệnh)</small>' : '') + '</div>').join('')
+      : '<div class="empty" style="padding:10px">Không có sản phẩm có BOM hiện hành phù hợp.</div>';
+  };
+  inp.addEventListener('input', ve);
+  inp.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); if (ds.length) them(ds[0].ma); }
+    if (e.key === 'Escape' && !kq.hidden) { e.stopPropagation(); kq.hidden = true; }
+  });
+  kq.addEventListener('click', e => { const it = e.target.closest('.it[data-ma]'); if (it) them(it.dataset.ma); });
+}
 async function lxLay(id) {
   loading(true, 'Đang lập bản xem trước…');
   try { return await api('/api/lenh', { body: { a: 'view', id } }); } finally { loading(false); }
@@ -535,7 +614,9 @@ async function lxXem(id) {
     const r = await lxLay(id), d = r.draft;
     $('drTitle').innerHTML = 'Lệnh ' + esc(d.soLSX) + ' ' + bomBadge(d.tt, true);
     $('drSub').textContent = d.id + ' · tạo bởi ' + tenNg(d.nguoiTao) + ' lúc ' + d.tgTao;
-    moDrawer('<div style="display:flex;gap:8px;justify-content:flex-end">' + lxNut(d).replace(/event\.stopPropagation\(\);/g, 'dongPhieu();') + '</div>' +
+    const coLoi = d.tt === 'CHO_DUYET' && r.plan.errors.length > 0;
+    moDrawer('<div style="display:flex;gap:8px;justify-content:flex-end">' + lxNut(d, coLoi).replace(/event\.stopPropagation\(\);/g, 'dongPhieu();') + '</div>' +
+      (coLoi ? '<div class="warnbox"><b>Không thể phê duyệt:</b> đề xuất có lỗi – phải sửa BOM (hoặc thông tin lệnh), sau đó từ chối/huỷ đề xuất này và lập đề xuất mới.</div>' : '') +
       (d.tt !== 'CHO_DUYET' ? '<div class="infobox">' + esc(bomTT[d.tt === 'DA_DUYET' ? 'DA_DUYET_LX' : d.tt]?.[0] || d.tt) + (d.nguoiDuyet ? ' bởi ' + esc(tenNg(d.nguoiDuyet)) + ' lúc ' + esc(d.tgDuyet) : '') +
         (d.ghiChuDuyet ? ' – ' + esc(d.ghiChuDuyet) : '') + '. ' + (d.tt === 'DA_DUYET' ? 'Bản dưới đây tính lại từ BOM hiện tại để đối chiếu; dữ liệu thật xem ở tab Tình trạng lệnh sản xuất.' : '') + '</div>' : '') +
       lxVePlan(r.plan));
@@ -545,6 +626,16 @@ async function lxDuyet(id) {
   let r;
   try { r = await lxLay(id); } catch (e) { loi(e); return; }
   const d = r.draft;
+  if (r.plan.errors.length) {
+    // Có lỗi: ẩn nút phê duyệt, báo phải sửa BOM
+    modal({
+      title: 'Lệnh ' + esc(d.soLSX) + ' – chưa thể phê duyệt', wide: true,
+      body: '<div class="warnbox"><b>Không thể phê duyệt:</b> bản tính lại từ BOM có ' + r.plan.errors.length + ' lỗi. Phải <b>sửa BOM</b> (tab Sản phẩm &amp; BOM, rồi duyệt lại BOM), ' +
+        'sau đó <b>từ chối</b> đề xuất này để người tạo lập đề xuất mới.</div>' + lxVePlan(r.plan),
+      buttons: [{ t: '✖ Từ chối đề xuất', cls: 'danger', fn: () => { lxTuChoi(id, 'Phải sửa BOM: ' + r.plan.errors.slice(0, 3).join('; ')); } }]
+    });
+    return;
+  }
   modal({
     title: 'Phê duyệt lệnh ' + esc(d.soLSX), wide: true,
     body: '<p>Đề xuất bởi <b>' + esc(tenNg(d.nguoiTao)) + '</b> lúc ' + esc(d.tgTao) + '.</p>' + lxVePlan(r.plan) +
@@ -558,9 +649,9 @@ async function lxDuyet(id) {
     } }]
   });
 }
-function lxTuChoi(id) {
+function lxTuChoi(id, lyDo) {
   modal({
-    title: 'Từ chối đề xuất ' + esc(id), body: '<div class="form"><label class="full">Lý do từ chối (bắt buộc)<textarea id="gcLX" rows="3"></textarea></label></div>',
+    title: 'Từ chối đề xuất ' + esc(id), body: '<div class="form"><label class="full">Lý do từ chối (bắt buộc)<textarea id="gcLX" rows="3">' + esc(lyDo || '') + '</textarea></label></div>',
     buttons: [{ t: 'Từ chối', cls: 'danger', fn: async m => { await api('/api/lenh', { body: { a: 'reject', id, note: m.querySelector('#gcLX').value } }); toast('Đã từ chối'); dongPhieu(); await lxTai(); bomTai(true); } }]
   });
 }
