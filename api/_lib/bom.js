@@ -51,6 +51,8 @@ const numOrNull = v => {
 };
 const txt = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 const up = (v, n) => txt(v, n).toUpperCase();
+/** Dung sai (vd. "1" = ±1 mm, "±0,5", "+0/-1"): giữ dạng chữ, số thuần đổi dấu phẩy thập phân thành chấm. */
+const dungSai = v => { const t = txt(typeof v === 'number' ? String(+v.toPrecision(10)) : v, 20).replace(/\s/g, ''); return /^\d+,\d+$/.test(t) ? t.replace(',', '.') : t; };
 
 /**
  * Kiểm tra & chuẩn hoá danh sách dòng BOM do người dùng gửi lên.
@@ -65,7 +67,7 @@ export function cleanLines(input, idx) {
     const L = {
       stt: i + 1, loai: x.loai === 'CUM' ? 'CUM' : 'CT', maCum: txt(x.maCum, 40), maPK: txt(x.maPK, 40), maPL: txt(x.maPL, 40),
       ten: up(x.ten, 200), dai: numOrNull(x.dai), rong: numOrNull(x.rong), day: numOrNull(x.day), slct: numOrNull(x.slct),
-      vatLieu: up(x.vatLieu, 100), buoc: [], ghiChu: {}
+      vatLieu: up(x.vatLieu, 100), buoc: [], ghiChu: {}, dsDai: dungSai(x.dsDai), dsRong: dungSai(x.dsRong)
     };
     const where = `Dòng ${L.stt}${L.ten ? ' (' + L.ten + ')' : ''}`;
     if (!L.ten) errors.push(`${where}: thiếu tên chi tiết`);
@@ -86,11 +88,23 @@ export function cleanLines(input, idx) {
         if (!(L.dai > 0) || !(L.rong > 0)) errors.push(`${where}: thiếu kích thước Dài/Rộng`);
         if (L.buoc.length > MAX_CD) errors.push(`${where}: ${L.buoc.length} công đoạn – phiếu sản xuất chỉ chứa tối đa ${MAX_CD}`);
       } else warnings.push(`${where}: chưa có quy trình công đoạn – sẽ không đưa vào phiếu sản xuất`);
-    } else { L.buoc = []; L.ghiChu = {}; }
+    } else { L.buoc = []; L.ghiChu = {}; L.dsDai = ''; L.dsRong = ''; }
     lines.push(L);
   });
   if (!lines.some(l => l.loai === 'CT')) errors.push('BOM không có dòng chi tiết nào (dòng có Mã phụ kiện)');
+  const thieuDS = lines.filter(thieuDungSai);
+  if (thieuDS.length) warnings.push(`${thieuDS.length} chi tiết chưa có dung sai Dài/Rộng (phiếu in sẽ để trống cột D SAI): ` +
+    thieuDS.slice(0, 8).map(l => l.ten).join(', ') + (thieuDS.length > 8 ? '…' : ''));
   return { lines, errors, warnings };
+}
+
+/** Chi tiết sản xuất (có quy trình) mà thiếu dung sai Dài hoặc Rộng */
+export const thieuDungSai = l => l.loai === 'CT' && l.buoc.length > 0 && (!l.dsDai || !l.dsRong);
+
+/** Kiểm tra lại nội dung 1 phiên bản đã lưu (dùng khi duyệt BOM): lỗi → phải sửa BOM, không được duyệt. */
+export function checkVersion(DB, ma) {
+  try { const r = cleanLines(DB.linesOf(ma), DB.idx); return { errors: r.errors, warnings: r.warnings }; }
+  catch (e) { return { errors: [e.message], warnings: [] }; }
 }
 
 /** Dấu vân tay nội dung sản xuất của BOM (không tính ghi chú) – phát hiện BOM bị đổi giữa lúc đề xuất và lúc duyệt. */
@@ -102,7 +116,8 @@ export function hashLines(lines) {
 const lineToRow = (ma, l) => ({
   Ma_BOM: ma, STT: l.stt, Loai: l.loai, Ma_Cum: l.maCum, Ma_PK: l.maPK, Ma_PL: l.maPL, Ten_CT: l.ten,
   Dai: l.dai ?? '', Rong: l.rong ?? '', Day: l.day ?? '', SLCT: l.slct ?? '', Vat_Lieu: l.vatLieu,
-  Quy_Trinh: l.buoc.join(' > '), Ghi_Chu_CD: Object.keys(l.ghiChu).length ? JSON.stringify(l.ghiChu) : ''
+  Quy_Trinh: l.buoc.join(' > '), Ghi_Chu_CD: Object.keys(l.ghiChu).length ? JSON.stringify(l.ghiChu) : '',
+  DS_Dai: l.dsDai || '', DS_Rong: l.dsRong || ''
 });
 const rowToLine = r => {
   let gc = {}; try { gc = r.Ghi_Chu_CD ? JSON.parse(r.Ghi_Chu_CD) : {}; } catch { /* bỏ qua */ }
@@ -110,7 +125,8 @@ const rowToLine = r => {
   return {
     stt: Number(r.STT) || 0, loai: r.Loai === 'CUM' ? 'CUM' : 'CT', maCum: String(r.Ma_Cum ?? ''), maPK: String(r.Ma_PK ?? ''), maPL: String(r.Ma_PL ?? ''),
     ten: String(r.Ten_CT ?? ''), dai: n(r.Dai), rong: n(r.Rong), day: n(r.Day), slct: n(r.SLCT), vatLieu: String(r.Vat_Lieu ?? ''),
-    buoc: String(r.Quy_Trinh || '').split('>').map(s => s.trim()).filter(Boolean), ghiChu: gc
+    buoc: String(r.Quy_Trinh || '').split('>').map(s => s.trim()).filter(Boolean), ghiChu: gc,
+    dsDai: dungSai(r.DS_Dai), dsRong: dungSai(r.DS_Rong)
   };
 };
 
@@ -179,8 +195,9 @@ export async function loadDB() {
   const idx = stepIndex(cdNames);
 
   const vByMa = {}; versions.forEach(v => { vByMa[norm(v.ma)] = v; });
-  const linesOf = ma => ctRows.filter(r => norm(r.Ma_BOM) === norm(ma)).map(rowToLine).sort((a, b) => a.stt - b.stt);
-  const rowsOf = ma => ctRows.filter(r => norm(r.Ma_BOM) === norm(ma));
+  const ctBy = {}; ctRows.forEach(r => { (ctBy[norm(r.Ma_BOM)] = ctBy[norm(r.Ma_BOM)] || []).push(r); });
+  const rowsOf = ma => ctBy[norm(ma)] || [];
+  const linesOf = ma => rowsOf(ma).map(rowToLine).sort((a, b) => a.stt - b.stt);
 
   /** Ma_BOM → danh sách lệnh đang dùng (đã tạo, hoặc đang chờ duyệt). Lệnh đã bị xoá khỏi sheet LSX thì không tính. */
   const usage = {};
@@ -302,7 +319,7 @@ const pad2 = n => String(n).padStart(2, '0');
  */
 export function buildPlan(DB, header, items, mode = 'create', hashes = {}) {
   const errors = [], warnings = [];
-  const seenSP = new Set(), groups = new Map(), its = [];
+  const seenSP = new Set(), groups = new Map(), its = [], thieuDS = new Set();
   let ord = 0;
   for (const it of items) {
     const v = DB.vByMa[norm(it.ma)];
@@ -321,15 +338,22 @@ export function buildPlan(DB, header, items, mode = 'create', hashes = {}) {
     for (const l of lines) {
       if (l.loai !== 'CT') continue;
       if (!l.buoc.length) { warnings.push(`${v.maSP} – ${l.ten}: không có quy trình công đoạn, bỏ qua`); continue; }
+      const thieu = [];
+      if (!l.vatLieu) thieu.push('vật liệu');
+      if (!(l.day > 0)) thieu.push('độ dày');
+      if (!(l.dai > 0) || !(l.rong > 0)) thieu.push('Dài/Rộng');
+      if (thieu.length) { errors.push(`BOM ${v.ma} – ${l.ten}: thiếu ${thieu.join(', ')} → phải sửa BOM trước`); continue; }
+      if (thieuDungSai(l)) thieuDS.add(v.ma);
       const key = [norm(l.ten), norm(l.vatLieu), fmtNum(l.day || 0), l.buoc.join('>')].join('|');
       let g = groups.get(key);
       if (!g) groups.set(key, g = { ten: l.ten, vatLieu: l.vatLieu, day: l.day || 0, buoc: l.buoc, ord: ord++, lines: [] });
       const lk = norm(v.maSP) + '|' + (l.dai || 0) + '|' + (l.rong || 0);
       const x = g.lines.find(y => y.k === lk);
       if (x) x.sl1 += l.slct || 1;
-      else g.lines.push({ k: lk, maSP: v.maSP, ten: l.ten, dai: l.dai || 0, rong: l.rong || 0, sl1: l.slct || 1, sp: it.sl });
+      else g.lines.push({ k: lk, maSP: v.maSP, ten: l.ten, dai: l.dai || 0, rong: l.rong || 0, sl1: l.slct || 1, sp: it.sl, dsDai: l.dsDai || '', dsRong: l.dsRong || '' });
     }
   }
+  if (thieuDS.size) warnings.push('BOM chưa có đủ dung sai Dài/Rộng (phiếu in để trống cột D SAI): ' + [...thieuDS].join(', '));
   const so = header.soLSX;
   const cdSet = new Set(DB.cdNames);
   const lack = new Set();
@@ -340,7 +364,7 @@ export function buildPlan(DB, header, items, mode = 'create', hashes = {}) {
     g.lines.sort((a, b) => b.dai - a.dai || b.rong - a.rong || a.maSP.localeCompare(b.maSP));
     return {
       ma: maPSX, ten: g.ten, vatLieu: `${g.vatLieu} ${fmtNum(g.day)}mm`, buoc: steps,
-      lines: g.lines.map((l, j) => ({ ma: maPSX + '-' + pad2(j + 1), maSP: l.maSP, nhan: l.maSP + ' - ' + l.ten, dai: l.dai, rong: l.rong, sl1: l.sl1, tong: l.sl1 * l.sp }))
+      lines: g.lines.map((l, j) => ({ ma: maPSX + '-' + pad2(j + 1), maSP: l.maSP, nhan: l.maSP + ' - ' + l.ten, dai: l.dai, rong: l.rong, sl1: l.sl1, tong: l.sl1 * l.sp, dsDai: l.dsDai, dsRong: l.dsRong }))
     };
   });
   if (lack.size) warnings.push('Công đoạn chưa có trong sheet Cong_Doan (ứng dụng ghi sản lượng có thể chưa nhận): ' + [...lack].join(', '));
@@ -390,7 +414,10 @@ export async function writeLSX(plan, draftId) {
     for (let i = 1; i <= MAX_CD; i++) o['CD' + i] = p.buoc[i - 1] || '';
     return o;
   });
-  const ctRows = plan.psx.flatMap(p => p.lines.map(l => ({ Ma_Dong: l.ma, Ma_PSX: p.ma, Nhan: l.nhan, Dai: l.dai, Rong: l.rong, Tong_So_Luong: l.tong, So_Luong_1_Bo: l.sl1 })));
+  // Dung sai chỉ được ghi nếu sheet Chi_Tiet_PSX có cột Dung_Sai_Dai / Dung_Sai_Rong (không tự thêm cột vào sheet gốc);
+  // nếu không có, phiếu in lấy dung sai từ BOM của lệnh.
+  const ctRows = plan.psx.flatMap(p => p.lines.map(l => ({ Ma_Dong: l.ma, Ma_PSX: p.ma, Nhan: l.nhan, Dai: l.dai, Rong: l.rong, Tong_So_Luong: l.tong, So_Luong_1_Bo: l.sl1,
+    Dung_Sai_Dai: l.dsDai || '', Dung_Sai_Rong: l.dsRong || '' })));
   const t = nowVN();
   const lbRows = plan.items.map(it => ({ So_LSX: h.soLSX, Ma_SP: it.maSP, Ma_BOM: it.ma, So_Luong: it.sl, Thoi_Gian: t, De_Xuat_ID: draftId }));
   await batchUpdate([

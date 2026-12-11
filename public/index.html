@@ -161,6 +161,31 @@
   #lxSP td{border:0;padding:4px 8px 4px 0} #lxSP select,#lxSP input{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:6px}
   .perms{display:flex;flex-direction:column;gap:4px;font-weight:400;color:var(--text)}
   .perms.cdq{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}
+  /* Sắp xếp theo cột */
+  th.srt,table.sx>thead th{cursor:pointer;user-select:none}
+  th.srt:hover,table.sx>thead th:hover{color:var(--brand)}
+  th.asc::after{content:" ▲";font-size:10px;color:var(--brand)}
+  th.desc::after{content:" ▼";font-size:10px;color:var(--brand)}
+  /* Chọn phiếu để in */
+  th.chon,td.chon{width:28px;padding-left:8px;padding-right:2px}
+  td.chon input,th.chon input{width:16px;height:16px;cursor:pointer;margin:0;vertical-align:middle}
+  tr.psx.chon{background:#fff8e6}
+  .inbar{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:9;background:#1d2733;color:#fff;border-radius:12px;padding:10px 14px;display:flex;gap:12px;align-items:center;box-shadow:0 8px 30px rgba(0,0,0,.3)}
+  .inbar[hidden]{display:none}
+  .inbar button:not(.pri){background:rgba(255,255,255,.12);color:#fff;border-color:rgba(255,255,255,.35)}
+  .phieu-bar{display:flex;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap}
+  .phieu-bar select{font:inherit;font-size:12.5px;padding:4px 8px;border:1px solid var(--line);border-radius:6px;background:#fff}
+  /* Dung sai còn thiếu */
+  td.thieu{background:#fff4d6;color:var(--amber);font-weight:700}
+  table.bomed input.w-ds{min-width:56px;width:56px;text-align:center}
+  /* Tìm sản phẩm khi tạo lệnh */
+  .lxtim{position:relative;margin-bottom:8px}
+  .lxtim input{font:inherit;width:100%;padding:8px 12px;border:1px solid #d9c4ad;border-radius:8px;background:#fffdf9}
+  .lxkq{position:absolute;left:0;right:0;top:100%;z-index:5;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 10px 30px rgba(0,0,0,.15);max-height:320px;overflow:auto}
+  .lxkq .it{padding:7px 12px;cursor:pointer;border-bottom:1px solid var(--line)}
+  .lxkq .it:hover,.lxkq .it.on{background:var(--brand-soft)}
+  .lxkq .it.da{opacity:.6}
+  #lxSP tr.moi td{background:#fff3c4;transition:background .8s}
   .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#1d2733;color:#fff;padding:10px 16px;border-radius:8px;z-index:60;max-width:90%;white-space:pre-line}
 </style>
 </head>
@@ -190,18 +215,37 @@
   <div class="tab on" id="tabLSX">
     <section class="kpis" id="kpis"></section>
     <section class="filters">
-      <input id="q" placeholder="Tìm số lệnh, tên lệnh, mã phiếu, vật liệu, nhãn chi tiết…" oninput="ve()">
+      <input id="q" placeholder="Tìm số lệnh, tên lệnh, sản phẩm, mã phiếu, vật liệu, nhãn chi tiết…" oninput="ve()">
       <select id="fTT" onchange="ve()"><option value="">Tất cả trạng thái</option></select>
+      <select id="fNguoi" onchange="ve()"><option value="">Tất cả người cấp</option></select>
+      <span class="fld">Cấp từ <input type="date" id="fTu" onchange="ve()"></span>
+      <span class="fld">đến <input type="date" id="fDen" onchange="ve()"></span>
       <label><input type="checkbox" id="fTre" onchange="ve()"> Chỉ lệnh trễ hạn</label>
       <label><input type="checkbox" id="fAnHT" onchange="ve()"> Ẩn lệnh đã hoàn thành / huỷ</label>
+      <button class="sm" onclick="xoaLocLSX()">✕ Bỏ lọc</button>
+      <button class="sm" data-role="admin" hidden onclick="hoanTatLenh()" title="Ghi bổ sung sản lượng còn thiếu để lệnh đạt 100%">✔ Bổ sung sản lượng 100%</button>
+      <span class="muted" id="demLSX" style="font-size:12px"></span>
     </section>
     <section class="card"><div class="scroll"><table>
-      <thead><tr>
-        <th></th><th>Số LSX</th><th>Tên lệnh</th><th>Ngày cấp</th><th>Người cấp</th>
-        <th>Hạn hoàn thành</th><th>Trạng thái</th><th>Sản phẩm</th><th>Đồng bộ</th><th>Phiếu</th><th>Chi tiết</th><th>Tiến độ</th><th></th>
+      <thead id="thLSX"><tr>
+        <th class="chon" title="Chọn phiếu để in nhiều phiếu một lần"></th><th></th>
+        <th data-k="so" class="srt" onclick="sapLSX(this)">Số LSX</th><th data-k="ten" class="srt" onclick="sapLSX(this)">Tên lệnh</th>
+        <th data-k="ngay" class="srt" onclick="sapLSX(this)">Ngày cấp</th><th data-k="nguoi" class="srt" onclick="sapLSX(this)">Người cấp</th>
+        <th data-k="han" class="srt" onclick="sapLSX(this)">Hạn hoàn thành</th><th data-k="tt" class="srt" onclick="sapLSX(this)">Trạng thái</th>
+        <th data-k="sp" class="srt" onclick="sapLSX(this)">Sản phẩm</th><th data-k="dongbo" class="srt" onclick="sapLSX(this)">Đồng bộ</th>
+        <th data-k="phieu" class="srt" onclick="sapLSX(this)">Phiếu</th><th data-k="ct" class="srt" onclick="sapLSX(this)">Chi tiết</th>
+        <th data-k="pct" class="srt" onclick="sapLSX(this)">Tiến độ</th><th></th>
       </tr></thead>
       <tbody id="tbLSX"></tbody>
     </table></div></section>
+    <p class="note">Bấm tiêu đề cột để sắp xếp (bấm lần nữa để đảo chiều, lần thứ ba để bỏ). Tích ô ☐ ở đầu lệnh / phiếu để chọn nhiều phiếu (kể cả ở nhiều lệnh) rồi in một lần.</p>
+  </div>
+
+  <!-- Thanh in phiếu đã chọn -->
+  <div class="inbar" id="inBar" hidden>
+    <span>Đã chọn <b id="inSo">0</b> phiếu · <b id="inSoLenh">0</b> lệnh</span>
+    <button class="pri" onclick="inDaChon()">🖨 In các phiếu đã chọn</button>
+    <button onclick="inBoChon()">Bỏ chọn</button>
   </div>
 
   <!-- TAB 2: SẢN LƯỢNG THEO NGÀY -->

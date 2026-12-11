@@ -35,12 +35,15 @@ function inQR(lib, text) {
   return q.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
 }
 
-/* ---------- Ghi chú công đoạn lấy từ BOM của sản phẩm (nếu lệnh đã liên kết BOM) ---------- */
+/* ---------- Ghi chú công đoạn & dung sai lấy từ BOM của sản phẩm (nếu lệnh đã liên kết BOM) ---------- */
 const inBomCache = {};
+/** → { ghiChu: {khoá công đoạn: Set}, ds: {Ma_Dong: {dai, rong}} }.
+    Dung sai ưu tiên cột Dung_Sai_Dai / Dung_Sai_Rong của Chi_Tiet_PSX (nếu sheet có), không có thì lấy từ dòng BOM cùng tên (+ cùng kích thước). */
 async function inGhiChu(p) {
-  const out = {};
+  const out = {}, ds = {};
+  p.lines.forEach(ln => { const d = ln.Dung_Sai_Dai || ln.DS_Dai || '', r = ln.Dung_Sai_Rong || ln.DS_Rong || ''; if (d || r) ds[norm(ln.Ma_Dong)] = { dai: d, rong: r }; });
   const l = M.lsx.find(x => norm(x.So_LSX) === norm(p.Lenh_SX));
-  if (!l || !l.sanPham) return out;
+  if (!l || !l.sanPham) return { ghiChu: out, ds };
   const bomCua = {}; l.sanPham.forEach(s => { if (s.maBOM) bomCua[norm(s.maSP)] = s.maBOM; });
   for (const ln of p.lines) {
     const nh = String(ln.Nhan || ''), i = nh.indexOf(' - ');
@@ -50,15 +53,23 @@ async function inGhiChu(p) {
       try { inBomCache[ma] = (await api('/api/bom?a=lines&ma=' + encodeURIComponent(ma))).lines; }
       catch (e) { inBomCache[ma] = null; }
     }
-    const bl = (inBomCache[ma] || []).find(x => inKD(x.ten) === inKD(nh.slice(i + 3)));
+    const cung = (inBomCache[ma] || []).filter(x => inKD(x.ten) === inKD(nh.slice(i + 3)));
+    const bl = cung.find(x => num(x.dai) === num(ln.Dai) && num(x.rong) === num(ln.Rong)) || cung[0];
     if (!bl) continue;
     Object.entries(bl.ghiChu || {}).forEach(([k, v]) => { const kk = inKhoa(k); (out[kk] = out[kk] || new Set()).add(String(v).trim()); });
+    const k = norm(ln.Ma_Dong);
+    if (!ds[k] && (bl.dsDai || bl.dsRong)) ds[k] = { dai: bl.dsDai || '', rong: bl.dsRong || '' };
   }
-  return out;
+  return { ghiChu: out, ds };
 }
+/** Dung sai in trên phiếu: số thuần "1" → "±1" */
+const inDS = v => { const t = String(v == null ? '' : v).trim(); return /^\d+([.,]\d+)?$/.test(t) ? '±' + t.replace('.', ',') : t; };
+/** Thời điểm in: dd/mm/yyyy HH:mm */
+const inBayGio = () => { const n = new Date(), p = x => String(x).padStart(2, '0'); return p(n.getDate()) + '/' + p(n.getMonth() + 1) + '/' + n.getFullYear() + ' ' + p(n.getHours()) + ':' + p(n.getMinutes()); };
 
 /* ---------- Dựng 1 phiếu ---------- */
-function inHtmlPhieu(p, ghiChu, qrLib) {
+function inHtmlPhieu(p, bom, qrLib, ngayIn) {
+  const ghiChu = bom.ghiChu, dsCua = ln => bom.ds[norm(ln.Ma_Dong)] || {};
   const ten = [...new Set(p.lines.map(ln => { const nh = String(ln.Nhan || ''), i = nh.indexOf(' - '); return (i > 0 ? nh.slice(i + 3) : nh).trim(); }).filter(Boolean))];
   const tieuDe = ten.length <= 2 ? ten.join(' / ') : ten.slice(0, 2).join(' / ') + ' …';
   // Vị trí từng công đoạn: CẮT VÁN ở CD1 và CD4 → "1 . 4"
@@ -71,12 +82,14 @@ function inHtmlPhieu(p, ghiChu, qrLib) {
   const dsBuoc = inBUOC.map(b => [inKhoa(b), b]).concat(Object.keys(viTri).filter(k => !inBUOC.some(b => inKhoa(b) === k)).map(k => [k, tenGoc[k]]));
   const dong = p.lines.map((ln, i) => {
     const sl1 = parseFloat(String(ln.So_Luong_1_Bo).replace(',', '.')) || 1, tong = parseFloat(String(ln.Tong_So_Luong).replace(',', '.')) || 0;
-    return '<tr><td class="c">' + (i + 1) + '</td><td class="c">' + esc(inSo(ln.Dai)) + '</td><td></td><td class="c">' + esc(inSo(ln.Rong)) + '</td><td></td><td></td>' +
+    const ds = dsCua(ln);
+    return '<tr><td class="c">' + (i + 1) + '</td><td class="c">' + esc(inSo(ln.Dai)) + '</td><td class="c">' + esc(inDS(ds.dai)) + '</td>' +
+      '<td class="c">' + esc(inSo(ln.Rong)) + '</td><td class="c">' + esc(inDS(ds.rong)) + '</td><td></td>' +
       '<td class="c b">' + esc(inSo(tong)) + '</td><td>' + esc(p.Vat_Lieu) + '</td><td class="c">1</td><td>' + esc(ln.Nhan) + '</td>' +
       '<td class="c">' + esc(inSo(sl1)) + '</td><td class="c">' + esc(inSo(tong / sl1)) + '</td></tr>';
   }).join('');
   return '<section class="phieu">' +
-    '<div class="dau"><div class="tieu-de">PHIẾU SẢN XUẤT</div><div class="nhan">Ngày nhận phiếu:</div><div class="gt">' + esc(p.Ngay_Nhan_Phieu || '') + '</div>' +
+    '<div class="dau"><div class="tieu-de">PHIẾU SẢN XUẤT</div><div class="nhan">Ngày in:</div><div class="gt">' + esc(ngayIn) + '</div>' +
     '<div class="ten-ct">' + esc(tieuDe) + '</div><div class="nhan">Mã phiếu:</div><div class="gt ma">' + esc(p.Ma_PSX) + '</div></div>' +
     '<table class="ct"><colgroup><col style="width:3.5%"><col style="width:6.5%"><col style="width:5%"><col style="width:6.5%"><col style="width:5%"><col style="width:8.5%">' +
     '<col style="width:6%"><col style="width:19%"><col style="width:5.5%"><col><col style="width:6.5%"><col style="width:6.5%"></colgroup>' +
@@ -131,8 +144,8 @@ async function inPhieu(maList) {
   try {
     const qrLib = await inNapQR();
     if (!qrLib) toast('Không tải được thư viện mã QR – phiếu vẫn in, phần QR để trống', 5000);
-    const html = [];
-    for (const p of ds) html.push(inHtmlPhieu(p, await inGhiChu(p), qrLib));
+    const html = [], ngayIn = inBayGio();
+    for (const p of ds) html.push(inHtmlPhieu(p, await inGhiChu(p), qrLib, ngayIn));
     const f = document.createElement('iframe');
     f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';
     document.body.appendChild(f);
@@ -152,4 +165,32 @@ async function inPhieu(maList) {
 function inLenh(so) {
   const l = M.lsx.find(x => x.So_LSX === so);
   if (l && l.psx.length) inPhieu(l.psx.map(p => p.Ma_PSX)); else toast('Lệnh chưa có phiếu');
+}
+
+/* ---------- Chọn nhiều phiếu (có thể ở nhiều lệnh) rồi in một lần ---------- */
+const inChon = new Set();          // mã phiếu (đã norm) đang được chọn
+function inChonPhieu(ma, on) { const k = norm(ma); if (on) inChon.add(k); else inChon.delete(k); inCapNhatThanh(); }
+/** Chọn / bỏ chọn mọi phiếu của 1 lệnh (theo bộ lọc phiếu đang áp dụng nếu có) */
+function inChonLenh(so, on) {
+  const l = M.lsx.find(x => x.So_LSX === so); if (!l) return;
+  (typeof locPhieu === 'function' ? locPhieu(l) : l.psx).forEach(p => { if (on) inChon.add(norm(p.Ma_PSX)); else inChon.delete(norm(p.Ma_PSX)); });
+  ve();
+}
+function inBoChon() { inChon.clear(); ve(); }
+/** In các phiếu đã chọn theo thứ tự trong sheet (lệnh → phiếu) */
+function inDaChon() {
+  const ds = M.psx.filter(p => inChon.has(norm(p.Ma_PSX))).map(p => p.Ma_PSX);
+  if (!ds.length) { toast('Chưa chọn phiếu nào'); return; }
+  inPhieu(ds);
+}
+/** Thanh nổi "Đã chọn N phiếu" + trạng thái ô chọn của lệnh (đủ / một phần) */
+function inCapNhatThanh() {
+  [...inChon].forEach(k => { if (!M.psxTheoMa[k]) inChon.delete(k); });          // phiếu đã bị xoá
+  const n = inChon.size, bar = $('inBar');
+  if (bar) { bar.hidden = !n || !$('tabLSX').classList.contains('on');$('inSo').textContent = n; $('inSoLenh').textContent = new Set(M.psx.filter(p => inChon.has(norm(p.Ma_PSX))).map(p => p.Lenh_SX)).size; }
+  document.querySelectorAll('input[data-chon-lenh]').forEach(cb => {
+    const l = M.lsx.find(x => x.So_LSX === cb.dataset.chonLenh), ps = l ? l.psx : [], c = ps.filter(p => inChon.has(norm(p.Ma_PSX))).length;
+    cb.checked = ps.length > 0 && c === ps.length; cb.indeterminate = c > 0 && c < ps.length;
+  });
+  document.querySelectorAll('input[data-chon-psx]').forEach(cb => { cb.checked = inChon.has(norm(cb.dataset.chonPsx)); });
 }

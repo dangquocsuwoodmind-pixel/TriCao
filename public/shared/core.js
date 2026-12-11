@@ -174,9 +174,29 @@
     return { D, lsx, psx, done, logTheoDong, tenNguoi, sl, thuTuCD, choDuyet, tatCaCD, tatCaTT, psxTheoMa };
   }
 
+  /** Thứ tự cột công đoạn trên báo cáo sản lượng: các công đoạn đầu chuyền đứng trước,
+      sau đó theo thứ tự dòng trong sheet Cong_Doan, rồi theo quy trình chuẩn. */
+  const CD_DAU = ['CNC', 'CẮT VÁN', 'BỊ LIỆU'];
+  const CD_CHUAN = ['BỊ LIỆU', 'CẮT VÁN', 'CNC', 'DÁN BIÊN', 'ĐỊNH HÌNH', 'KHOAN THỦ CÔNG', '6 MẶT', 'KHOAN NGANG', 'MANG CÁ', 'ÉP VÁN', 'UV', 'KHO THÀNH PHẨM'];
   function sapCD(M, ds) {
     const t = M ? M.thuTuCD : {};
-    return ds.sort((a, b) => ((a in t) ? t[a] : 999) - ((b in t) ? t[b] : 999) || a.localeCompare(b, 'vi'));
+    const hang = c => {
+      const k = String(c).normalize('NFC'), d = CD_DAU.indexOf(k);
+      if (d >= 0) return d;
+      if (k in t) return 10 + t[k];
+      const s = CD_CHUAN.indexOf(k);
+      return s >= 0 ? 5000 + s : 9999;
+    };
+    return ds.sort((a, b) => hang(a) - hang(b) || a.localeCompare(b, 'vi'));
+  }
+
+  /** Tiến độ 1 dòng chi tiết qua các công đoạn của phiếu: chi tiết đang ở công đoạn nào, xong chưa. */
+  function tienDoDong(M, p, ln) {
+    const d = M.done[norm(ln.Ma_Dong)] || {}, t = num(ln.Tong_So_Luong);
+    const steps = p.steps.map(s => ({ ten: s.ten, x: Math.min(d[s.ten] || 0, t), t }));
+    const cur = t > 0 ? steps.findIndex(s => s.x < t) : -1;
+    const xong = steps.length > 0 && cur < 0;
+    return { steps, cur, xong, soXong: cur < 0 ? steps.length : cur, tong: t, buoc: cur >= 0 ? steps[cur] : null, truoc: cur > 0 ? steps[cur - 1] : null };
   }
 
   /* ---------- Quyền ---------- */
@@ -189,5 +209,5 @@
   };
   const badgeYC = s => { const t = TT_YC[s] || [s, 'b-new']; return '<span class="badge ' + t[1] + '">' + esc(t[0]) + '</span>'; };
 
-  G.TC = { APP, api, esc, num, norm, fSL, fM3, pad, keyNgay, hienNgay, thuCua, parseNgay, ngayGhi, gioGhi, gomCD, doDay, badge, badgeClass, bar, bayGio, toObjects, buildModel, sapCD, can, badgeYC, TT_YC };
+  G.TC = { APP, api, esc, num, norm, fSL, fM3, pad, keyNgay, hienNgay, thuCua, parseNgay, ngayGhi, gioGhi, gomCD, doDay, badge, badgeClass, bar, bayGio, toObjects, buildModel, sapCD, tienDoDong, can, badgeYC, TT_YC };
 })(window);
